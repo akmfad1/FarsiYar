@@ -1,0 +1,8 @@
+sounddevice
+numpy
+requests
+keyboard
+pyperclip
+pystray
+pillow
+sv-ttk

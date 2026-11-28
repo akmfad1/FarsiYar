@@ -1,0 +1,5 @@
+config.json
+last_response.json
+dictation.log
+__pycache__/
+*.pyc
