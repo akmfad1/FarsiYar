@@ -1,4 +1,4 @@
 @echo off
-title Persian Dictation
-python "%~dp0dictation.py"
+title Persian Assistant
+python "%~dp0main.py"
 pause

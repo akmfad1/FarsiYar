@@ -1,5 +1,7 @@
 config.json
+history.json
 last_response.json
+app.log
 dictation.log
 __pycache__/
 *.pyc

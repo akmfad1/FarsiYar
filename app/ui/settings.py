@@ -1,0 +1,457 @@
+"""Main window: right-hand sidebar with pages. Every change is saved at once."""
+import threading
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPalette
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
+
+from ..api import check_connection
+from ..audio import input_devices
+from ..config import APP_TITLE, DEFAULT_HOTKEYS
+from ..dictation import COLORS, STATUS_TEXT
+from ..hotkeys import display
+from ..translator import TARGET_LANGS
+from ..winapi import STARTUP_LNK, keyboard_layouts, layout_label, set_autostart
+from .widgets import HotkeyEdit, Switch, copy_text, glyph_icon, make_icon
+
+STT_MODELS = ["elevenlabs/scribe-v2", "openai/gpt-4o-transcribe",
+              "openai/gpt-4o-mini-transcribe", "openai/whisper-large-v3"]
+CHAT_MODELS = ["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5"]
+SPEECH_LANGS = {"fa": "فارسی", "en": "انگلیسی", "": "تشخیص خودکار"}
+DEFAULT_MIC = "پیش‌فرض ویندوز"
+ACTION_TITLES = {
+    "dictate": "شروع و توقف تایپ صوتی",
+    "translate": "ترجمه متن انتخاب‌شده",
+    "ocr": "خواندن متن از صفحه (OCR)",
+    "translate_window": "باز کردن پنجره ترجمه",
+    "convert_word": "تبدیل آخرین کلمه به چیدمان دیگر",
+    "convert_line": "تبدیل آخرین خط به چیدمان دیگر",
+    "convert_selection": "تبدیل متن انتخاب‌شده به چیدمان دیگر",
+    "toggle_hotkeys": "توقف و ادامه همه میانبرها",
+}
+HOTKEY_ERRORS = {"taken": "برنامه دیگری این میانبر را گرفته است.", "invalid": "این میانبر نامعتبر است."}
+# Segoe Fluent Icons glyphs
+G_HOME, G_MIC, G_GLOBE, G_KEYBOARD, G_SHORTCUT, G_SETTINGS = 0xE80F, 0xE720, 0xE774, 0xE765, 0xE945, 0xE713
+G_COPY, G_RESET = 0xE8C8, 0xE777
+
+
+class SettingsWindow(QWidget):
+    conn_done = Signal(str)
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.binders = []  # (config key, reload function) to follow changes made elsewhere (tray menu)
+        self.setWindowTitle(APP_TITLE)
+        self.setWindowIcon(QIcon(make_icon(COLORS["idle"])))
+        self.resize(880, 660)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        side = QWidget(objectName="side")
+        side.setFixedWidth(210)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(10, 16, 10, 12)
+        self.nav = QListWidget(objectName="nav")
+        self.nav.setIconSize(QSize(20, 20))
+        sl.addWidget(self.nav, 1)
+        sl.addWidget(self.hint("تغییرها خودکار ذخیره می‌شوند."))
+        self.stack = QStackedWidget()
+        lay.addWidget(side)
+        lay.addWidget(self.stack, 1)
+
+        self.pages = [(G_HOME, "خانه", self.page_home), (G_MIC, "تایپ صوتی", self.page_dictation),
+                      (G_GLOBE, "ترجمه", self.page_translate), (G_KEYBOARD, "چیدمان کیبورد", self.page_keyboard),
+                      (G_SHORTCUT, "میانبرها", self.page_hotkeys), (G_SETTINGS, "عمومی", self.page_general)]
+        for glyph, title, build in self.pages:
+            QListWidgetItem(title, self.nav)
+            page = QWidget(objectName="page")
+            v = QVBoxLayout(page)
+            v.setContentsMargins(28, 22, 28, 22)
+            v.setSpacing(14)
+            v.addWidget(QLabel(title, objectName="pageTitle"))
+            build(v)
+            v.addStretch()
+            scroll = QScrollArea()
+            scroll.setWidget(page)
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            self.stack.addWidget(scroll)
+        self.color_icons()
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.nav.setCurrentRow(0)
+
+        app.cfg_changed.connect(self.on_cfg_changed)
+        app.dictation.state_changed.connect(self.refresh_status)
+        app.dictation.history_changed.connect(self.refresh_history)
+        self.conn_done.connect(self.conn_label.setText)
+
+    # ---------- building blocks ----------
+
+    def show_page(self, title):
+        self.nav.setCurrentRow([t for _, t, _ in self.pages].index(title))
+
+    def color_icons(self):
+        color = self.palette().color(QPalette.WindowText)
+        for i, (glyph, _, _) in enumerate(self.pages):
+            self.nav.item(i).setIcon(glyph_icon(glyph, color))
+
+    @staticmethod
+    def hint(text):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setForegroundRole(QPalette.PlaceholderText)
+        return label
+
+    def card(self, v, title=None, extra=None):
+        frame = QFrame(objectName="card")
+        cv = QVBoxLayout(frame)
+        cv.setContentsMargins(18, 14, 18, 16)
+        cv.setSpacing(12)
+        if title:
+            head = QHBoxLayout()
+            head.addWidget(QLabel(title, objectName="cardTitle"))
+            head.addStretch()
+            if extra:
+                head.addWidget(extra)
+            cv.addLayout(head)
+        v.addWidget(frame)
+        return cv
+
+    def row(self, cv, label, widget, hint=None):
+        h = QHBoxLayout()
+        h.setSpacing(16)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(QLabel(label))
+        if hint:
+            col.addWidget(self.hint(hint))
+        h.addLayout(col, 1)
+        h.addWidget(widget, 0, Qt.AlignVCenter)
+        cv.addLayout(h)
+        return widget
+
+    def bind(self, key, reload):
+        reload()
+        self.binders.append((key, reload))
+
+    def switch(self, key):
+        sw = Switch()
+        sw.toggled.connect(lambda on: self.app.set_cfg(**{key: on}))
+
+        def reload():
+            sw.blockSignals(True)
+            sw.setChecked(bool(self.app.cfg[key]))
+            sw.blockSignals(False)
+        self.bind(key, reload)
+        return sw
+
+    def combo(self, key, items, editable=False):
+        """items: (label, value) pairs; an editable combo stores its text (model names)."""
+        cb = QComboBox()
+        cb.setMinimumWidth(280)
+        cb.setEditable(editable)
+        for label, value in items:
+            cb.addItem(label, value)
+
+        def reload():
+            cb.blockSignals(True)
+            i = cb.findData(self.app.cfg[key])
+            if i >= 0:
+                cb.setCurrentIndex(i)
+            elif editable:
+                cb.setEditText(str(self.app.cfg[key]))
+            cb.blockSignals(False)
+        self.bind(key, reload)
+        if editable:
+            cb.setLayoutDirection(Qt.LeftToRight)
+            save = lambda: self.app.set_cfg(**{key: cb.currentText().strip()})
+            cb.lineEdit().editingFinished.connect(save)
+            cb.activated.connect(lambda _: save())
+        else:
+            cb.activated.connect(lambda i: self.app.set_cfg(**{key: cb.itemData(i)}))
+        return cb
+
+    def spin(self, key, lo, hi, step=1):
+        sp = QSpinBox()
+        sp.setRange(lo, hi)
+        sp.setSingleStep(step)
+        sp.setMinimumWidth(110)
+        sp.valueChanged.connect(lambda val: self.app.set_cfg(**{key: val}))
+
+        def reload():
+            sp.blockSignals(True)
+            sp.setValue(self.app.cfg[key])
+            sp.blockSignals(False)
+        self.bind(key, reload)
+        return sp
+
+    def on_cfg_changed(self, keys):
+        for key, reload in self.binders:
+            if key in keys:
+                reload()
+        if "theme" in keys:
+            self.color_icons()
+
+    # ---------- pages ----------
+
+    def page_home(self, v):
+        cv = self.card(v)
+        h = QHBoxLayout()
+        h.setSpacing(14)
+        self.status_icon = QLabel()
+        h.addWidget(self.status_icon)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(QLabel(APP_TITLE, objectName="appTitle"))
+        self.status = QLabel()
+        col.addWidget(self.status)
+        h.addLayout(col, 1)
+        cv.addLayout(h)
+
+        cv = self.card(v, "دسترسی سریع")
+        self.row(cv, "اصلاح کلمه‌های لاتین", self.switch("fix_latin"),
+                 "کلمه‌هایی مثل type در متن تایپ صوتی به خط فارسی نوشته می‌شوند.")
+        self.row(cv, "بوق شروع و پایان ضبط", self.switch("beep"))
+        self.row(cv, "تشخیص خودکار چیدمان", self.switch("autoswitch"),
+                 "کلمه‌ای که با چیدمان اشتباه تایپ شود، با زدن فاصله درست می‌شود.")
+
+        clear = QPushButton("پاک کردن")
+        clear.clicked.connect(self.app.dictation.clear_history)
+        cv = self.card(v, "۱۰ متن آخر تایپ صوتی", clear)
+        self.history_list = QVBoxLayout()
+        self.history_list.setSpacing(8)
+        cv.addLayout(self.history_list)
+        self.refresh_history()
+        self.bind("hotkeys", self.refresh_status)
+
+    def refresh_status(self, *_):
+        state = self.app.dictation.state
+        self.status_icon.setPixmap(make_icon(COLORS[state], 52))
+        hotkey = display(self.app.cfg["hotkeys"]["dictate"]) or "بدون میانبر"
+        paused = "  ·  میانبرها متوقف‌اند" if self.app.paused else ""
+        self.status.setText(f'<span style="color:{COLORS[state]}">●</span> {STATUS_TEXT[state]}'
+                            f'  ·  تایپ صوتی: {hotkey}{paused}')
+
+    def refresh_history(self):
+        while self.history_list.count():
+            item = self.history_list.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        items = self.app.dictation.history
+        if not items:
+            self.history_list.addWidget(self.hint("هنوز متنی تایپ نشده است."))
+        color = self.palette().color(QPalette.WindowText)
+        for entry in items:
+            row = QFrame(objectName="historyRow")
+            h = QHBoxLayout(row)
+            h.setContentsMargins(10, 6, 6, 6)
+            text = QLabel(entry["text"])
+            text.setWordWrap(True)
+            text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            h.addWidget(text, 1)
+            h.addWidget(self.hint(entry["time"].split(" ")[-1]))
+            copy = QToolButton()
+            copy.setIcon(glyph_icon(G_COPY, color))
+            copy.setToolTip("کپی")
+            copy.setAutoRaise(True)
+            copy.clicked.connect(lambda _=False, t=entry["text"]: copy_text(t))
+            h.addWidget(copy)
+            self.history_list.addWidget(row)
+
+    def page_dictation(self, v):
+        cv = self.card(v, "ضبط")
+        mics = [(DEFAULT_MIC, "")] + [(name, name) for name in input_devices()]
+        self.row(cv, "میکروفون", self.combo("microphone", mics))
+        self.row(cv, "حداکثر مدت ضبط (ثانیه)", self.spin("max_seconds", 10, 600, 10))
+        self.row(cv, "بوق شروع و پایان ضبط", self.switch("beep"))
+        self.row(cv, "نشانگر شناور ضبط", self.switch("indicator"),
+                 "کادر کوچکی پایین صفحه زمان ضبط و شدت صدا را نشان می‌دهد. Esc ضبط را لغو می‌کند.")
+        cv = self.card(v, "تبدیل گفتار به متن")
+        self.row(cv, "مدل گفتار به متن", self.combo("model", [(m, m) for m in STT_MODELS], editable=True))
+        self.row(cv, "زبان گفتار", self.combo("language", [(n, c) for c, n in SPEECH_LANGS.items()]))
+        self.row(cv, "اصلاح کلمه‌های لاتین", self.switch("fix_latin"))
+        self.row(cv, "مدل اصلاح", self.combo("fix_model", [(m, m) for m in CHAT_MODELS], editable=True))
+
+    def page_translate(self, v):
+        models = [(m, m) for m in CHAT_MODELS]
+        langs = [(fa, code) for code, (fa, _) in TARGET_LANGS.items()]
+        cv = self.card(v, "ترجمه")
+        self.row(cv, "موتور ترجمه", self.combo("translate_engine", [("هوش مصنوعی (هرمز)", "llm"),
+                                                                    ("Google رایگان", "google")]),
+                 "اگر هوش مصنوعی در دسترس نباشد، Google جایگزین می‌شود.")
+        self.row(cv, "مدل ترجمه", self.combo("translate_model", models, editable=True))
+        self.row(cv, "ترجمه متن فارسی به", self.combo("target_for_persian", langs))
+        self.row(cv, "ترجمه متن‌های دیگر به", self.combo("target_for_other", langs))
+        self.row(cv, "فرهنگ لغت تک‌کلمه", self.switch("dictionary"),
+                 "برای یک یا دو کلمه، چند معنی و یک مثال هم نشان داده می‌شود.")
+        cv = self.card(v, "خواندن متن از صفحه (OCR)")
+        self.row(cv, "مدل OCR", self.combo("ocr_model", models, editable=True),
+                 "با میانبر OCR دور متن روی صفحه کادر بکشید. Esc یا کلیک راست لغو می‌کند.")
+
+    def page_keyboard(self, v):
+        cv = self.card(v, "چیدمان‌ها")
+        items = [(layout_label(h), f"{h:X}") for h in keyboard_layouts()]
+        boxes = []
+
+        def save(_=None):
+            self.app.set_cfg(layouts=[b.currentData() for b in boxes])
+
+        def reload():
+            for b, h in zip(boxes, self.app.layout_pair()):
+                b.setCurrentIndex(max(0, b.findData(f"{h:X}")))
+        for title in ("چیدمان اول", "چیدمان دوم"):
+            cb = QComboBox()
+            cb.setMinimumWidth(280)
+            for label, value in items:
+                cb.addItem(label, value)
+            cb.activated.connect(save)
+            boxes.append(self.row(cv, title, cb))
+        self.bind("layouts", reload)
+        self.row(cv, "عوض کردن چیدمان پس از تبدیل", self.switch("switch_layout"))
+
+        cv = self.card(v, "تشخیص خودکار چیدمان")
+        self.row(cv, "روشن", self.switch("autoswitch"),
+                 "اگر کلمه در زبان چیدمان فعلی نباشد ولی شکل تبدیل‌شده‌اش در زبان دیگر باشد، با زدن فاصله "
+                 "تبدیل می‌شود. اگر بلافاصله میانبر تبدیل آخرین کلمه را بزنید، برمی‌گردد و آن کلمه دیگر "
+                 "تبدیل نمی‌شود.")
+        self.row(cv, "کمترین طول کلمه", self.spin("autoswitch_min", 2, 8))
+        clear = QPushButton("پاک کردن")
+        clear.clicked.connect(lambda: self.app.set_cfg(autoswitch_ignore=[]))
+        ignored = QLabel()
+        self.bind("autoswitch_ignore",
+                  lambda: ignored.setText(f"کلمه‌هایی که تبدیل نمی‌شوند: {len(self.app.cfg['autoswitch_ignore'])}"))
+        h = QHBoxLayout()
+        h.addWidget(ignored, 1)
+        h.addWidget(clear)
+        cv.addLayout(h)
+
+        cv = self.card(v, "برنامه‌های مستثنا")
+        edit = QLineEdit()
+        edit.setLayoutDirection(Qt.LeftToRight)
+        edit.setPlaceholderText("game.exe, keepass.exe")
+        self.bind("excluded_apps", lambda: edit.setText(", ".join(self.app.cfg["excluded_apps"])))
+        edit.editingFinished.connect(lambda: self.app.set_cfg(
+            excluded_apps=[s.strip().lower() for s in edit.text().split(",") if s.strip()]))
+        cv.addWidget(edit)
+        cv.addWidget(self.hint("در این برنامه‌ها تبدیل چیدمان کار نمی‌کند. نام فایل exe را با ویرگول جدا کنید."))
+
+    def page_hotkeys(self, v):
+        v.addWidget(self.hint("روی هر کادر کلیک کنید و کلیدها را بزنید. Backspace میانبر را خالی می‌کند و Esc "
+                              "انصراف می‌دهد. لغو ضبط همیشه Esc است."))
+        cv = self.card(v)
+        self.hk_edits, self.hk_errors = {}, {}
+        color = self.palette().color(QPalette.WindowText)
+        for name, title in ACTION_TITLES.items():
+            h = QHBoxLayout()
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            col.addWidget(QLabel(title))
+            err = QLabel(objectName="error")
+            err.setVisible(False)
+            col.addWidget(err)
+            h.addLayout(col, 1)
+            edit = HotkeyEdit(self.app, self.app.cfg["hotkeys"][name])
+            edit.changed.connect(lambda combo, n=name: self.set_hotkey(n, combo))
+            h.addWidget(edit)
+            reset = QToolButton()
+            reset.setIcon(glyph_icon(G_RESET, color))
+            reset.setToolTip("پیش‌فرض")
+            reset.setAutoRaise(True)
+            reset.clicked.connect(lambda _=False, n=name: self.set_hotkey(n, DEFAULT_HOTKEYS[n]))
+            h.addWidget(reset)
+            cv.addLayout(h)
+            self.hk_edits[name], self.hk_errors[name] = edit, err
+        self.bind("hotkeys", self.refresh_hotkeys)
+
+    def set_hotkey(self, name, combo):
+        hotkeys = dict(self.app.cfg["hotkeys"])
+        other = next((n for n, c in hotkeys.items() if combo and c == combo and n != name), None)
+        if other:
+            self.hk_edits[name].set_combo(hotkeys[name])
+            self.hk_errors[name].setText(f"این میانبر برای «{ACTION_TITLES[other]}» است.")
+            self.hk_errors[name].setVisible(True)
+            return
+        hotkeys[name] = combo
+        self.app.set_cfg(hotkeys=hotkeys)
+
+    def refresh_hotkeys(self):
+        for name, edit in self.hk_edits.items():
+            edit.set_combo(self.app.cfg["hotkeys"][name])
+            err = HOTKEY_ERRORS.get(self.app.hotkey_errors.get(name), "")
+            self.hk_errors[name].setText(err)
+            self.hk_errors[name].setVisible(bool(err))
+
+    def page_general(self, v):
+        cv = self.card(v, "اتصال API")
+        base = QLineEdit()
+        base.setLayoutDirection(Qt.LeftToRight)
+        base.setMinimumWidth(320)
+        self.bind("api_base", lambda: base.setText(self.app.cfg["api_base"]))
+
+        def save_base():
+            url = base.text().strip().rstrip("/")
+            if url.startswith(("http://", "https://")):
+                self.app.set_cfg(api_base=url)
+            else:
+                self.conn_label.setText("آدرس API باید با https:// شروع شود")
+        base.editingFinished.connect(save_base)
+        self.row(cv, "آدرس API", base)
+
+        key = QLineEdit()
+        key.setLayoutDirection(Qt.LeftToRight)
+        key.setEchoMode(QLineEdit.Password)
+        key.setMinimumWidth(320)
+        self.bind("api_key", lambda: key.setText(self.app.cfg["api_key"]))
+        key.editingFinished.connect(lambda: self.app.set_cfg(api_key=key.text().strip()))
+        show = QCheckBox("نمایش")
+        show.toggled.connect(lambda on: key.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
+        box = QWidget()
+        bl = QHBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addWidget(key)
+        bl.addWidget(show)
+        self.row(cv, "کلید API", box)
+
+        test = QPushButton("آزمایش اتصال")
+        self.conn_label = QLabel()
+
+        def run_test():
+            self.conn_label.setText("در حال بررسی…")
+            url, k = base.text().strip().rstrip("/"), key.text().strip()
+
+            def work():
+                try:
+                    msg = "✓ " + check_connection(url, k)
+                except Exception as e:
+                    msg = f"✗ {e}"[:90]
+                self.conn_done.emit(msg)
+            threading.Thread(target=work, daemon=True).start()
+        test.clicked.connect(run_test)
+        h = QHBoxLayout()
+        h.addWidget(self.conn_label, 1)
+        h.addWidget(test)
+        cv.addLayout(h)
+
+        cv = self.card(v, "برنامه")
+        auto = Switch(STARTUP_LNK.exists())
+        auto_err = self.hint("")
+
+        def toggle_autostart(on):
+            try:
+                set_autostart(on)
+                auto_err.setText("")
+            except Exception as e:
+                auto_err.setText(f"انجام نشد: {e}"[:90])
+                auto.setChecked(STARTUP_LNK.exists())
+        auto.toggled.connect(toggle_autostart)
+        self.row(cv, "اجرا با روشن شدن ویندوز", auto)
+        cv.addWidget(auto_err)
+        self.row(cv, "تم", self.combo("theme", [("هماهنگ با ویندوز", "auto"), ("روشن", "light"), ("تیره", "dark")]))
+
+    def closeEvent(self, e):
+        e.ignore()
+        self.hide()

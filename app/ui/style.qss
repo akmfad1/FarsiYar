@@ -1,0 +1,18 @@
+/* Colors come from the palette, so light and dark themes both work. */
+QWidget#side { background: palette(window); }
+QListWidget#nav { border: none; background: transparent; outline: 0; }
+QListWidget#nav::item { padding: 9px 10px; margin: 2px 0; border-radius: 6px; }
+QListWidget#nav::item:hover:!selected { background: palette(alternate-base); }
+QListWidget#nav::item:selected { background: palette(base); color: palette(window-text); border-right: 3px solid palette(accent); }
+QWidget#page { background: palette(window); }
+QFrame#card { background: palette(base); border: 1px solid palette(midlight); border-radius: 10px; }
+QFrame#card QLabel { background: transparent; }
+QFrame#historyRow { background: palette(window); border-radius: 8px; }
+QLabel#pageTitle { font-size: 17pt; font-weight: 600; }
+QLabel#cardTitle { font-size: 11pt; font-weight: 600; }
+QLabel#appTitle { font-size: 15pt; font-weight: 700; }
+QLabel#error { color: #E5484D; }
+QFrame#popup { background: palette(base); border: 1px solid palette(midlight); border-radius: 12px; }
+QLabel#result { font-size: 12pt; background: transparent; }
+QLabel#dictionary { background: transparent; }
+QScrollArea#resultScroll, QScrollArea#resultScroll > QWidget > QWidget { background: transparent; }
