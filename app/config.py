@@ -1,4 +1,4 @@
-"""Settings (config.json) and the recent-transcripts list (history.json)."""
+"""Settings (config.json) and the recent-text lists (history.json, translations.json)."""
 import copy
 import json
 import time
@@ -9,7 +9,9 @@ APP_TITLE = "دستیار فارسی"
 APP_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = APP_DIR / "config.json"
 HISTORY_PATH = APP_DIR / "history.json"
+TRANSLATIONS_PATH = APP_DIR / "translations.json"
 LOG_PATH = APP_DIR / "last_response.json"
+ICON_PATH = APP_DIR / "app.ico"  # written at start from the drawn icon
 DATA_DIR = APP_DIR / "data"
 HISTORY_SIZE = 10
 
@@ -21,9 +23,23 @@ DEFAULT_HOTKEYS = {
     "convert_line": "shift+pause",
     "convert_selection": "scrolllock",
     "translate_window": "",
+    "translate_replace": "ctrl+alt+r",
+    "text_menu": "ctrl+alt+e",
     "toggle_hotkeys": "",
 }
+# feature switch -> the hotkeys it owns (off: they are not registered)
+FEATURE_HOTKEYS = {
+    "dictation_on": ("dictate",),
+    "translate_on": ("translate", "translate_window", "translate_replace"),
+    "ocr_on": ("ocr",),
+    "text_menu_on": ("text_menu",),
+    "selection_bar": (),
+    "layout_on": ("convert_word", "convert_line", "convert_selection"),
+    "autoswitch": (),
+    "snippets_on": (),
+}
 DEFAULT_CONFIG = {
+    **{key: True for key in FEATURE_HOTKEYS},
     "api_base": "https://api.hormouz.net/v1",
     "api_key": "",
     "model": "elevenlabs/scribe-v2",
@@ -40,12 +56,14 @@ DEFAULT_CONFIG = {
     "target_for_persian": "en",
     "target_for_other": "fa",
     "dictionary": True,
+    "tts_model": "openai/gpt-4o-mini-tts",
     "layouts": [],  # two layout handles as hex strings; [] = first two installed
     "switch_layout": True,
     "autoswitch": False,
     "autoswitch_min": 3,
     "autoswitch_ignore": [],
     "excluded_apps": [],
+    "snippets": {},  # abbreviation -> text; typed abbreviation + space is replaced
     "theme": "auto",  # auto | light | dark
     "hotkeys": DEFAULT_HOTKEYS,
 }
@@ -69,19 +87,19 @@ def save_config(cfg):
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def load_history():
+def load_history(path=HISTORY_PATH):
     try:
-        return json.loads(HISTORY_PATH.read_text(encoding="utf-8"))[:HISTORY_SIZE]
+        return json.loads(path.read_text(encoding="utf-8"))[:HISTORY_SIZE]
     except (OSError, ValueError):
         return []
 
 
-def add_history(items, text):
-    items.insert(0, {"text": text, "time": time.strftime("%Y-%m-%d %H:%M")})
+def add_history(items, text, path=HISTORY_PATH, **extra):
+    items.insert(0, {"text": text, **extra, "time": time.strftime("%Y-%m-%d %H:%M")})
     del items[HISTORY_SIZE:]
-    HISTORY_PATH.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
 
 
-def clear_history(items):
+def clear_history(items, path=HISTORY_PATH):
     items.clear()
-    HISTORY_PATH.unlink(missing_ok=True)
+    path.unlink(missing_ok=True)

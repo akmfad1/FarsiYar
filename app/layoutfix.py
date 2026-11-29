@@ -3,7 +3,7 @@ import re
 import threading
 
 from .config import DATA_DIR
-from .hotkeys import KeyboardHook
+from .hotkeys import MOUSE_DOWNS, held_mods
 from .winapi import (CHAR_VKS, MODIFIER_VKS, VK_BACK, VK_SHIFT, combo_held, convert_text, copy_selection,
                      foreground, held, layout_lang, layout_table, paste_text, process_name, send_backspaces,
                      send_text, source_layout, switch_layout, thread_layout, wait_modifiers_released)
@@ -38,7 +38,6 @@ class LayoutFixer:
         self.lock = threading.Lock()
         self.auto_forms = None  # both forms of the last automatic conversion, for undo
         self.words = None  # loaded in the background; automatic detection waits for it
-        self.hook = KeyboardHook(self.on_key, self.on_click)
 
     @property
     def cfg(self):
@@ -50,7 +49,6 @@ class LayoutFixer:
                 layout_table(hkl)
             self.words = {"en": load_words("en"), "fa": load_words("fa")}
         threading.Thread(target=warm_up, daemon=True).start()
-        self.hook.start()
 
     @staticmethod
     def render(keys, layout=None):
@@ -62,13 +60,16 @@ class LayoutFixer:
 
     # ---------- hook thread ----------
 
-    def on_click(self):
-        with self.lock:
-            self._reset()
+    def on_mouse(self, msg, x, y):
+        if msg in MOUSE_DOWNS:  # the caret moves: the last word is gone
+            with self.lock:
+                self._reset()
 
     def on_key(self, vk, down):
         if not down or vk in MODIFIERS:
             return
+        if (held_mods(), vk) in self.app.hotkeys.combos:
+            return  # our own hotkey (e.g. Insert, Ctrl+Alt+Q): it must not clear the word it converts
         with self.lock:
             hwnd, tid, pid = foreground()
             if hwnd != self.fg:
@@ -95,8 +96,29 @@ class LayoutFixer:
             self.keys.append([vk, shift, hkl])
             del self.keys[:-MAX_KEYS]
             self.auto_forms = None
-            if vk == SPACE and self.cfg["autoswitch"] and self.words:
+            if vk == SPACE and not self._check_snippet() and self.cfg["autoswitch"] and self.words:
                 self._check_auto()
+
+    def _check_snippet(self):
+        """On a space: replace a typed abbreviation and the space with its text."""
+        if not self.cfg["snippets_on"] or not self.cfg["snippets"]:
+            return False
+        word, tail = self._last_word(self.keys[:-1])
+        if tail or not word:
+            return False
+        typed = self.render(word)
+        # also match the abbreviation typed with the other layout (";sig" typed as "کسهل")
+        forms = [typed] + [self.render(word, hkl) for hkl in self.app.layout_pair()]
+        abbr = next((f for f in forms if f in self.cfg["snippets"]), None)
+        if abbr is None:
+            return False
+        self._reset()
+        threading.Timer(0.03, self.expand, (len(typed) + 1, self.cfg["snippets"][abbr])).start()
+        return True
+
+    def expand(self, n, text):
+        send_backspaces(n)
+        paste_text(text, keep_clipboard=True)
 
     def _check_auto(self):
         """On a space: convert the word before it if only the other layout makes it a real word."""

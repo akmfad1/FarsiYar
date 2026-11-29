@@ -2,8 +2,8 @@
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QLineEdit, QToolTip, QWidget
+from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
+from PySide6.QtWidgets import QAbstractButton, QLineEdit, QPlainTextEdit, QToolTip, QWidget
 
 from ..hotkeys import MODS, VK_NAMES, combo_name, display
 from ..winapi import MODIFIER_VKS
@@ -18,30 +18,90 @@ def cursor_screen_geo():
     return screen.availableGeometry()
 
 
+def follow_direction(widget, text):
+    """Right-to-left for Persian (or empty) text, left-to-right otherwise, so ';sig' does not show as 'sig;'.
+
+    A QPlainTextEdit keeps aligning its paragraphs to the left in a right-to-left widget, so its text
+    option is set too.
+    """
+    from ..translator import is_rtl
+    rtl = is_rtl(text) or not text.strip()
+    direction = Qt.RightToLeft if rtl else Qt.LeftToRight
+    widget.setLayoutDirection(direction)
+    if isinstance(widget, QPlainTextEdit):
+        opt = widget.document().defaultTextOption()
+        if opt.textDirection() != direction:
+            opt.setTextDirection(direction)
+            opt.setAlignment((Qt.AlignRight if rtl else Qt.AlignLeft) | Qt.AlignAbsolute)
+            widget.document().setDefaultTextOption(opt)
+
+
 def copy_text(text):
     QGuiApplication.clipboard().setText(text)
     QToolTip.showText(QCursor.pos(), "کپی شد")
 
 
-def make_icon(color, size=64) -> QPixmap:
-    """Round microphone badge; the color shows the app state."""
+ICON_GRADIENTS = {"idle": ("#14B8A6", "#2563EB"), "recording": ("#F87171", "#DC2626"),
+                  "busy": ("#FBBF24", "#EA580C"), "error": ("#A1A1AA", "#52525B")}
+
+
+def _bubble(x, y, w, h, s, tail_left):
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(x * s, y * s, w * s, h * s), 8 * s, 8 * s)
+    tx = x + 4 if tail_left else x + w - 4
+    tail = QPainterPath(QPointF((tx + (2 if tail_left else -2)) * s, (y + h - 4) * s))
+    tail.lineTo((tx - (1 if tail_left else -1)) * s, (y + h + 8) * s)
+    tail.lineTo((tx + (12 if tail_left else -12)) * s, (y + h - 1) * s)
+    tail.closeSubpath()
+    return path.united(tail)
+
+
+def _text(p, rect, text, px, color, family, weight):
+    font = QFont(family)
+    font.setWeight(weight)
+    font.setPixelSize(max(1, int(px)))
+    p.setFont(font)
+    p.setPen(QColor(color))
+    p.drawText(rect, Qt.AlignCenter, text)
+
+
+def make_icon(state="idle", size=64) -> QPixmap:
+    """«A» and «ف» speech bubbles (speech, translation, Persian) on a gradient tile whose colors show
+    the app state; small sizes show only «ف» so it stays readable in the tray."""
+    c1, c2 = ICON_GRADIENTS[state]
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
     s = size / 64
+    grad = QLinearGradient(0, 0, size, size)
+    grad.setColorAt(0, QColor(c1))
+    grad.setColorAt(1, QColor(c2))
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(color))
-    p.drawEllipse(QRectF(1, 1, size - 2, size - 2))
-    p.setBrush(Qt.white)
-    p.drawRoundedRect(QRectF(24 * s, 11 * s, 16 * s, 26 * s), 8 * s, 8 * s)
-    p.setPen(QPen(QColor("white"), max(2.0, 4 * s), Qt.SolidLine, Qt.RoundCap))
-    p.setBrush(Qt.NoBrush)
-    p.drawArc(QRectF(17 * s, 20 * s, 30 * s, 25 * s), 180 * 16, 180 * 16)
-    p.drawLine(QPointF(32 * s, 45 * s), QPointF(32 * s, 52 * s))
-    p.drawLine(QPointF(24 * s, 52 * s), QPointF(40 * s, 52 * s))
+    p.setBrush(grad)
+    p.drawRoundedRect(QRectF(1 * s, 1 * s, 62 * s, 62 * s), 15 * s, 15 * s)
+    fa = QGuiApplication.font().family()
+    if size >= 32:
+        p.setBrush(QColor(255, 255, 255, 120))
+        p.drawPath(_bubble(8, 8, 28, 22, s, True))
+        _text(p, QRectF(8 * s, 7 * s, 28 * s, 22 * s), "A", 17 * s, c2, "Segoe UI", QFont.Bold)
+        p.setPen(Qt.NoPen)
+        p.setBrush(Qt.white)
+        p.drawPath(_bubble(24, 25, 32, 27, s, False))
+        _text(p, QRectF(24 * s, 25 * s, 32 * s, 27 * s), "ف", 23 * s, c2, fa, QFont.Black)
+    else:  # tray size: one white «ف» bubble, the front bubble of the large icon
+        p.setBrush(Qt.white)
+        p.drawPath(_bubble(7, 8, 50, 38, s, False))
+        _text(p, QRectF(7 * s, 4 * s, 50 * s, 42 * s), "ف", 40 * s, c2, fa, QFont.Black)
     p.end()
     return pm
+
+
+def app_icon(state="idle") -> QIcon:
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 256):
+        icon.addPixmap(make_icon(state, size))
+    return icon
 
 
 def glyph_icon(code: int, color: QColor, size=32) -> QIcon:

@@ -8,15 +8,16 @@ import sys
 import threading
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QIcon
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication, QMenu, QStyleFactory, QSystemTrayIcon
 
-from app.config import APP_DIR, APP_TITLE, load_config, save_config
+from app.config import APP_DIR, APP_TITLE, FEATURE_HOTKEYS, ICON_PATH, load_config, save_config
 from app.dictation import COLORS, STATUS_TEXT, Dictation
-from app.hotkeys import HotkeyManager, display
+from app.hotkeys import HotkeyManager, KeyboardHook, display
 from app.layoutfix import LayoutFixer
 from app.translator import Translator
-from app.ui.widgets import RecordingIndicator, copy_text, make_icon
+from app.ui.selbar import SelectionBar
+from app.ui.widgets import RecordingIndicator, app_icon, copy_text
 from app.winapi import keyboard_layouts
 
 QSS = (APP_DIR / "app" / "ui" / "style.qss").read_text(encoding="utf-8")
@@ -45,12 +46,17 @@ class App(QObject):
         self.translator = Translator(self)
         self.layout = LayoutFixer(self)
         self.indicator = RecordingIndicator(self.dictation)
+        self.selbar = SelectionBar(self)
+        self.hook = KeyboardHook(self.on_key, self.on_mouse)
         self.actions = {
             "dictate": threaded(self.dictation.toggle),
             "cancel": threaded(self.dictation.cancel),
             "translate": threaded(self.translator.translate_selection),
             "ocr": self.translator.start_ocr,
             "translate_window": self.translator.open_window,
+            "translate_replace": threaded(self.translator.translate_replace),
+            "text_menu": threaded(self.translator.text_menu),
+            "speak": threaded(self.translator.speak_selection),
             "convert_word": threaded(self.layout.convert),
             "convert_line": threaded(lambda: self.layout.convert(whole_line=True)),
             "convert_selection": threaded(self.layout.convert_selection),
@@ -71,6 +77,7 @@ class App(QObject):
             names = "، ".join(display(self.cfg["hotkeys"][n]) for n in self.hotkey_errors)
             self.notify(f"این میانبرها ثبت نشدند: {names}")
         self.layout.start()
+        self.hook.start()
         print("Ready. Hotkeys:", self.cfg["hotkeys"])
         if not self.cfg["api_key"]:
             self.open_settings("عمومی")
@@ -80,7 +87,7 @@ class App(QObject):
     def set_cfg(self, **changes):
         self.cfg.update(changes)
         save_config(self.cfg)
-        if "hotkeys" in changes:
+        if "hotkeys" in changes or changes.keys() & FEATURE_HOTKEYS.keys():
             self.register_hotkeys()
         if "theme" in changes:
             self.apply_theme()
@@ -92,7 +99,10 @@ class App(QObject):
         scheme = {"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}.get(self.cfg["theme"],
                                                                                Qt.ColorScheme.Unknown)
         self.qapp.styleHints().setColorScheme(scheme)
-        self.qapp.setStyleSheet(QSS)  # re-resolve palette() colors
+        # with a style sheet the windows11 style gives lists and menus the system font (Segoe UI 9)
+        family = self.qapp.font().family()
+        font = f'QAbstractItemView, QMenu, QToolTip {{ font-family: "{family}"; font-size: 10pt; }}\n'
+        self.qapp.setStyleSheet(font + QSS)  # also re-resolves palette() colors
 
     def layout_pair(self):
         """The two keyboard layouts to convert between (settings, else the first two installed)."""
@@ -103,7 +113,16 @@ class App(QObject):
             self._pair = tuple(chosen) if ok else tuple((installed + installed)[:2])
         return self._pair
 
-    # ---------- hotkeys ----------
+    # ---------- hotkeys and the keyboard/mouse hook ----------
+
+    def on_key(self, vk, down):  # hook thread
+        if down:
+            self.selbar.on_key()
+        self.layout.on_key(vk, down)
+
+    def on_mouse(self, msg, x, y):  # hook thread
+        self.layout.on_mouse(msg, x, y)
+        self.selbar.on_mouse(msg, x, y)
 
     def register_hotkeys(self):
         if self.suspended:
@@ -111,7 +130,8 @@ class App(QObject):
         elif self.paused:
             bindings = {"toggle_hotkeys": self.cfg["hotkeys"]["toggle_hotkeys"]}
         else:
-            bindings = dict(self.cfg["hotkeys"])
+            off = {name for key, names in FEATURE_HOTKEYS.items() if not self.cfg[key] for name in names}
+            bindings = {name: combo for name, combo in self.cfg["hotkeys"].items() if name not in off}
         if self.dictation.state == "recording":
             bindings["cancel"] = "esc"  # only while recording, so other apps keep their Esc
         errors = self.hotkeys.set_all(bindings)
@@ -164,7 +184,7 @@ class Tray(QSystemTrayIcon):
     def __init__(self, app):
         super().__init__()
         self.app = app
-        self.icons = {state: QIcon(make_icon(color)) for state, color in COLORS.items()}
+        self.icons = {state: app_icon(state) for state in COLORS}
         self.menu = QMenu()
         self.rec_action = self._add("شروع ضبط", app.actions["dictate"])
         self._add("پنجره ترجمه", app.translator.open_window)
@@ -228,6 +248,8 @@ def main():
     mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "PersianAssistantSingleInstance")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         return
+    # own taskbar identity, so Windows shows our icon instead of Python's
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PersianAssistant")
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setLayoutDirection(Qt.RightToLeft)
@@ -235,6 +257,8 @@ def main():
         qapp.setStyle("windows11")
     families = set(QFontDatabase.families())
     qapp.setFont(QFont(next((f for f in ("Vazirmatn", "Tahoma") if f in families), "Segoe UI"), 10))
+    qapp.setWindowIcon(app_icon())
+    app_icon().pixmap(256).save(str(ICON_PATH))  # for the Startup shortcut
     app = App(qapp)
     code = qapp.exec()
     del app, mutex

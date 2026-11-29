@@ -1,24 +1,25 @@
 """Main window: right-hand sidebar with pages. Every change is saved at once."""
 import threading
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPalette
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QToolButton,
-                               QVBoxLayout, QWidget)
+                               QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from ..api import check_connection
 from ..audio import input_devices
-from ..config import APP_TITLE, DEFAULT_HOTKEYS
+from ..config import APP_TITLE, DEFAULT_HOTKEYS, FEATURE_HOTKEYS
 from ..dictation import COLORS, STATUS_TEXT
 from ..hotkeys import display
 from ..translator import TARGET_LANGS
 from ..winapi import STARTUP_LNK, keyboard_layouts, layout_label, set_autostart
-from .widgets import HotkeyEdit, Switch, copy_text, glyph_icon, make_icon
+from .widgets import HotkeyEdit, Switch, copy_text, follow_direction, glyph_icon, make_icon
 
 STT_MODELS = ["elevenlabs/scribe-v2", "openai/gpt-4o-transcribe",
               "openai/gpt-4o-mini-transcribe", "openai/whisper-large-v3"]
 CHAT_MODELS = ["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5"]
+TTS_MODELS = ["openai/gpt-4o-mini-tts", "openai/tts-1"]
 SPEECH_LANGS = {"fa": "فارسی", "en": "انگلیسی", "": "تشخیص خودکار"}
 DEFAULT_MIC = "پیش‌فرض ویندوز"
 ACTION_TITLES = {
@@ -26,15 +27,29 @@ ACTION_TITLES = {
     "translate": "ترجمه متن انتخاب‌شده",
     "ocr": "خواندن متن از صفحه (OCR)",
     "translate_window": "باز کردن پنجره ترجمه",
+    "translate_replace": "ترجمه و جایگزینی متن انتخاب‌شده",
+    "text_menu": "منوی ویرایش متن انتخاب‌شده",
     "convert_word": "تبدیل آخرین کلمه به چیدمان دیگر",
     "convert_line": "تبدیل آخرین خط به چیدمان دیگر",
     "convert_selection": "تبدیل متن انتخاب‌شده به چیدمان دیگر",
     "toggle_hotkeys": "توقف و ادامه همه میانبرها",
 }
+FEATURES = {  # switch -> title, description (the order of the list on the home page)
+    "dictation_on": ("تایپ صوتی", "صدا به متن فارسی تبدیل و هر جا مکان‌نما باشد نوشته می‌شود."),
+    "translate_on": ("ترجمه", "ترجمه متن انتخاب‌شده در پنجره کنار موس، و ترجمه و جایگزینی."),
+    "ocr_on": ("خواندن متن از صفحه (OCR)", "دور متن روی صفحه کادر بکشید تا متن و ترجمه‌اش را بگیرید."),
+    "text_menu_on": ("منوی ویرایش متن", "درست‌نویسی، بازنویسی، فینگلیش به فارسی و خواندن متن انتخاب‌شده."),
+    "selection_bar": ("نوار ابزار انتخاب با موس",
+                      "پس از انتخاب متن با موس، دکمه‌های ترجمه، ویرایش و خواندن کنار موس می‌آیند."),
+    "layout_on": ("تبدیل چیدمان کیبورد", "آخرین کلمه، آخرین خط یا متن انتخاب‌شده با چیدمان دیگر نوشته می‌شود."),
+    "autoswitch": ("تشخیص خودکار چیدمان", "کلمه‌ای که با چیدمان اشتباه تایپ شود، با زدن فاصله درست می‌شود."),
+    "snippets_on": ("متن‌های آماده", "کوته‌نوشت و سپس فاصله، جای خود را به متن کامل می‌دهد."),
+}
 HOTKEY_ERRORS = {"taken": "برنامه دیگری این میانبر را گرفته است.", "invalid": "این میانبر نامعتبر است."}
 # Segoe Fluent Icons glyphs
 G_HOME, G_MIC, G_GLOBE, G_KEYBOARD, G_SHORTCUT, G_SETTINGS = 0xE80F, 0xE720, 0xE774, 0xE765, 0xE945, 0xE713
-G_COPY, G_RESET = 0xE8C8, 0xE777
+G_COPY, G_RESET, G_SNIPPET, G_DELETE, G_CLEAR = 0xE8C8, 0xE777, 0xE70F, 0xE74D, 0xE711
+
 
 
 class SettingsWindow(QWidget):
@@ -45,7 +60,6 @@ class SettingsWindow(QWidget):
         self.app = app
         self.binders = []  # (config key, reload function) to follow changes made elsewhere (tray menu)
         self.setWindowTitle(APP_TITLE)
-        self.setWindowIcon(QIcon(make_icon(COLORS["idle"])))
         self.resize(880, 660)
 
         lay = QHBoxLayout(self)
@@ -65,7 +79,8 @@ class SettingsWindow(QWidget):
 
         self.pages = [(G_HOME, "خانه", self.page_home), (G_MIC, "تایپ صوتی", self.page_dictation),
                       (G_GLOBE, "ترجمه", self.page_translate), (G_KEYBOARD, "چیدمان کیبورد", self.page_keyboard),
-                      (G_SHORTCUT, "میانبرها", self.page_hotkeys), (G_SETTINGS, "عمومی", self.page_general)]
+                      (G_SNIPPET, "متن‌های آماده", self.page_snippets), (G_SHORTCUT, "میانبرها", self.page_hotkeys),
+                      (G_SETTINGS, "عمومی", self.page_general)]
         for glyph, title, build in self.pages:
             QListWidgetItem(title, self.nav)
             page = QWidget(objectName="page")
@@ -87,6 +102,7 @@ class SettingsWindow(QWidget):
         app.cfg_changed.connect(self.on_cfg_changed)
         app.dictation.state_changed.connect(self.refresh_status)
         app.dictation.history_changed.connect(self.refresh_history)
+        app.translator.history_changed.connect(self.refresh_translations)
         self.conn_done.connect(self.conn_label.setText)
 
     # ---------- building blocks ----------
@@ -212,12 +228,20 @@ class SettingsWindow(QWidget):
         h.addLayout(col, 1)
         cv.addLayout(h)
 
-        cv = self.card(v, "دسترسی سریع")
-        self.row(cv, "اصلاح کلمه‌های لاتین", self.switch("fix_latin"),
-                 "کلمه‌هایی مثل type در متن تایپ صوتی به خط فارسی نوشته می‌شوند.")
-        self.row(cv, "بوق شروع و پایان ضبط", self.switch("beep"))
-        self.row(cv, "تشخیص خودکار چیدمان", self.switch("autoswitch"),
-                 "کلمه‌ای که با چیدمان اشتباه تایپ شود، با زدن فاصله درست می‌شود.")
+        cv = self.card(v, "قابلیت‌ها")
+        self.feature_hints = {}
+        for key, (title, _) in FEATURES.items():
+            self.feature_hints[key] = self.hint("")
+            h = QHBoxLayout()
+            h.setSpacing(16)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            col.addWidget(QLabel(title))
+            col.addWidget(self.feature_hints[key])
+            h.addLayout(col, 1)
+            h.addWidget(self.switch(key), 0, Qt.AlignVCenter)
+            cv.addLayout(h)
+        self.bind("hotkeys", self.refresh_feature_hints)
 
         clear = QPushButton("پاک کردن")
         clear.clicked.connect(self.app.dictation.clear_history)
@@ -228,39 +252,57 @@ class SettingsWindow(QWidget):
         self.refresh_history()
         self.bind("hotkeys", self.refresh_status)
 
+    def refresh_feature_hints(self):
+        for key, (_, text) in FEATURES.items():
+            combos = [display(self.app.cfg["hotkeys"][n]) for n in FEATURE_HOTKEYS[key] if self.app.cfg["hotkeys"][n]]
+            self.feature_hints[key].setText(text + (f"  میانبر: {'، '.join(combos)}" if combos else ""))
+
     def refresh_status(self, *_):
         state = self.app.dictation.state
-        self.status_icon.setPixmap(make_icon(COLORS[state], 52))
+        self.status_icon.setPixmap(make_icon(state, 52))
         hotkey = display(self.app.cfg["hotkeys"]["dictate"]) or "بدون میانبر"
         paused = "  ·  میانبرها متوقف‌اند" if self.app.paused else ""
         self.status.setText(f'<span style="color:{COLORS[state]}">●</span> {STATUS_TEXT[state]}'
                             f'  ·  تایپ صوتی: {hotkey}{paused}')
 
     def refresh_history(self):
-        while self.history_list.count():
-            item = self.history_list.takeAt(0)
+        self.fill_history(self.history_list, self.app.dictation.history, "هنوز متنی تایپ نشده است.")
+
+    def refresh_translations(self):
+        self.fill_history(self.translation_list, self.app.translator.history, "هنوز ترجمه‌ای نشده است.")
+
+    def fill_history(self, layout, items, empty):
+        """Rows with the text (a translation shows its source above it), the time and a copy button."""
+        while layout.count():
+            item = layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        items = self.app.dictation.history
         if not items:
-            self.history_list.addWidget(self.hint("هنوز متنی تایپ نشده است."))
+            layout.addWidget(self.hint(empty))
         color = self.palette().color(QPalette.WindowText)
         for entry in items:
+            value = entry.get("translation", entry["text"])
             row = QFrame(objectName="historyRow")
             h = QHBoxLayout(row)
             h.setContentsMargins(10, 6, 6, 6)
-            text = QLabel(entry["text"])
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            if "translation" in entry:
+                src = entry["text"]
+                col.addWidget(self.hint(src if len(src) <= 120 else src[:117] + "…"))
+            text = QLabel(value)
             text.setWordWrap(True)
             text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            h.addWidget(text, 1)
+            col.addWidget(text)
+            h.addLayout(col, 1)
             h.addWidget(self.hint(entry["time"].split(" ")[-1]))
             copy = QToolButton()
             copy.setIcon(glyph_icon(G_COPY, color))
             copy.setToolTip("کپی")
             copy.setAutoRaise(True)
-            copy.clicked.connect(lambda _=False, t=entry["text"]: copy_text(t))
+            copy.clicked.connect(lambda _=False, t=value: copy_text(t))
             h.addWidget(copy)
-            self.history_list.addWidget(row)
+            layout.addWidget(row)
 
     def page_dictation(self, v):
         cv = self.card(v, "ضبط")
@@ -288,9 +330,23 @@ class SettingsWindow(QWidget):
         self.row(cv, "ترجمه متن‌های دیگر به", self.combo("target_for_other", langs))
         self.row(cv, "فرهنگ لغت تک‌کلمه", self.switch("dictionary"),
                  "برای یک یا دو کلمه، چند معنی و یک مثال هم نشان داده می‌شود.")
+        cv = self.card(v, "ویرایش و خواندن متن")
+        self.row(cv, "مدل خواندن با صدا", self.combo("tts_model", [(m, m) for m in TTS_MODELS], editable=True),
+                 "دکمه بلندگو در پنجره ترجمه و «خواندن با صدا» در منوی ویرایش، متن فارسی و انگلیسی را می‌خوانند.")
+        cv.addWidget(self.hint("متن را هر جای ویندوز انتخاب کنید و میانبر منوی ویرایش را بزنید: درست‌نویسی (نیم‌فاصله، "
+                               "ی و ک فارسی، نشانه‌گذاری)، رسمی‌تر، دوستانه‌تر، کوتاه‌تر، فینگلیش به فارسی، ترجمه و "
+                               "جایگزینی، و خواندن با صدا. نتیجه جای متن انتخاب‌شده می‌نشیند. درست‌نویسی و بازنویسی "
+                               "با «مدل ترجمه» انجام می‌شوند."))
         cv = self.card(v, "خواندن متن از صفحه (OCR)")
         self.row(cv, "مدل OCR", self.combo("ocr_model", models, editable=True),
                  "با میانبر OCR دور متن روی صفحه کادر بکشید. Esc یا کلیک راست لغو می‌کند.")
+        clear = QPushButton("پاک کردن")
+        clear.clicked.connect(self.app.translator.clear_history)
+        cv = self.card(v, "۱۰ ترجمه آخر", clear)
+        self.translation_list = QVBoxLayout()
+        self.translation_list.setSpacing(8)
+        cv.addLayout(self.translation_list)
+        self.refresh_translations()
 
     def page_keyboard(self, v):
         cv = self.card(v, "چیدمان‌ها")
@@ -339,9 +395,77 @@ class SettingsWindow(QWidget):
         cv.addWidget(edit)
         cv.addWidget(self.hint("در این برنامه‌ها تبدیل چیدمان کار نمی‌کند. نام فایل exe را با ویرگول جدا کنید."))
 
+    def page_snippets(self, v):
+        v.addWidget(self.hint("کوته‌نوشت را هر جای ویندوز تایپ کنید و فاصله بزنید تا متن کامل جایش بنشیند. "
+                              "با هر دو چیدمان کیبورد شناخته می‌شود. کلمه‌ای انتخاب کنید که معمولاً تایپ نمی‌کنید، "
+                              "مثلاً با یک نشانه در اولش. در برنامه‌های مستثنای صفحه چیدمان کیبورد کار نمی‌کند."))
+        cv = self.card(v, "متن‌ها")
+        head = QHBoxLayout()
+        head.setContentsMargins(10, 0, 40, 0)
+        head.setSpacing(10)
+        abbr_title = QLabel("کوته‌نوشت")
+        abbr_title.setFixedWidth(140)
+        head.addWidget(abbr_title)
+        head.addWidget(QLabel("متن کامل"), 1)
+        cv.addLayout(head)
+        self.snippet_rows = QVBoxLayout()
+        self.snippet_rows.setSpacing(8)
+        cv.addLayout(self.snippet_rows)
+        add = QPushButton("+ افزودن متن")
+        cv.addWidget(add, 0, Qt.AlignLeading)
+        self.snippet_timer = QTimer(self, singleShot=True, interval=600, timeout=self.save_snippets)
+        add.clicked.connect(lambda: self.add_snippet_row("", "", focus=True))
+        for abbr, text in self.app.cfg["snippets"].items():
+            self.add_snippet_row(abbr, text)
+        if not self.app.cfg["snippets"]:
+            self.add_snippet_row("", "")
+
+    def add_snippet_row(self, abbr, text, focus=False):
+        row = QFrame(objectName="historyRow")
+        h = QHBoxLayout(row)
+        h.setContentsMargins(10, 8, 6, 8)
+        h.setSpacing(10)
+        key = QLineEdit(abbr)
+        key.setPlaceholderText(";sig")
+        key.setFixedWidth(140)
+        body = QPlainTextEdit(text)
+        body.setPlaceholderText("متنی که جای کوته‌نوشت نوشته می‌شود")
+        body.setFixedHeight(58)
+        delete = QToolButton()
+        delete.setIcon(glyph_icon(G_DELETE, self.palette().color(QPalette.WindowText)))
+        delete.setToolTip("حذف")
+        delete.setAutoRaise(True)
+        h.addWidget(key, 0, Qt.AlignVCenter)
+        h.addWidget(body, 1)
+        h.addWidget(delete, 0, Qt.AlignVCenter)
+        row.fields = (key, body)
+        for w, get in ((key, key.text), (body, body.toPlainText)):
+            follow_direction(w, get())
+            w.textChanged.connect(lambda *_, w=w, get=get: (follow_direction(w, get()), self.snippet_timer.start()))
+
+        def remove():
+            row.setParent(None)
+            row.deleteLater()
+            self.save_snippets()
+        delete.clicked.connect(remove)
+        self.snippet_rows.addWidget(row)
+        if focus:
+            key.setFocus()
+
+    def save_snippets(self):
+        snippets = {}
+        for i in range(self.snippet_rows.count()):
+            row = self.snippet_rows.itemAt(i).widget()
+            if row and row.parent():
+                key, body = row.fields
+                if key.text().strip() and body.toPlainText():
+                    snippets[key.text().strip()] = body.toPlainText()
+        self.app.set_cfg(snippets=snippets)
+
     def page_hotkeys(self, v):
-        v.addWidget(self.hint("روی هر کادر کلیک کنید و کلیدها را بزنید. Backspace میانبر را خالی می‌کند و Esc "
-                              "انصراف می‌دهد. لغو ضبط همیشه Esc است."))
+        v.addWidget(self.hint("روی هر کادر کلیک کنید و کلیدها را بزنید. دکمه × (یا Backspace در کادر) کار را بدون "
+                              "میانبر می‌کند و دکمه کناری پیش‌فرض را برمی‌گرداند. Esc انصراف می‌دهد. لغو ضبط "
+                              "همیشه Esc است."))
         cv = self.card(v)
         self.hk_edits, self.hk_errors = {}, {}
         color = self.palette().color(QPalette.WindowText)
@@ -363,6 +487,12 @@ class SettingsWindow(QWidget):
             reset.setAutoRaise(True)
             reset.clicked.connect(lambda _=False, n=name: self.set_hotkey(n, DEFAULT_HOTKEYS[n]))
             h.addWidget(reset)
+            clear = QToolButton()
+            clear.setIcon(glyph_icon(G_CLEAR, color))
+            clear.setToolTip("بدون میانبر")
+            clear.setAutoRaise(True)
+            clear.clicked.connect(lambda _=False, n=name: self.set_hotkey(n, ""))
+            h.addWidget(clear)
             cv.addLayout(h)
             self.hk_edits[name], self.hk_errors[name] = edit, err
         self.bind("hotkeys", self.refresh_hotkeys)

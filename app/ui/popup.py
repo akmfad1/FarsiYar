@@ -8,10 +8,11 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsDropShadowEffect, QHB
 
 from ..translator import TARGET_LANGS, is_rtl
 from ..winapi import set_foreground
-from .widgets import copy_text, cursor_screen_geo, glyph_icon
+from .widgets import copy_text, cursor_screen_geo, follow_direction, glyph_icon
 
 WIDTH = 480
 ENGINES = {"llm": "هوش مصنوعی", "google": "Google"}
+G_SPEAK = 0xE767
 
 
 def _dir(text):
@@ -65,11 +66,15 @@ class TranslationPopup(QWidget):
         self.src_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.src_toggle.setAutoRaise(True)
         self.src_toggle.toggled.connect(self._show_source)
-        v.addWidget(self.src_toggle, 0, Qt.AlignLeading)
+        src_row = QHBoxLayout()
+        src_row.addWidget(self.src_toggle)
+        src_row.addWidget(self._speak_button("خواندن متن اصلی با صدا", lambda: self.source.toPlainText(), color))
+        src_row.addStretch()
+        v.addLayout(src_row)
         self.source = QPlainTextEdit()
         self.source.setPlaceholderText("متن را بنویسید و Ctrl+Enter بزنید")
         self.source.setFixedHeight(100)
-        self.source.textChanged.connect(lambda: self.source.setLayoutDirection(_dir(self.source.toPlainText())))
+        self.source.textChanged.connect(lambda: follow_direction(self.source, self.source.toPlainText()))
         QShortcut(QKeySequence("Ctrl+Return"), self.source, self.retranslate)
         QShortcut(QKeySequence("Ctrl+Enter"), self.source, self.retranslate)
         v.addWidget(self.source)
@@ -98,8 +103,17 @@ class TranslationPopup(QWidget):
         for b in (self.copy_btn, self.copy_src_btn, self.replace_btn):
             foot.addWidget(b)
         foot.addStretch()
+        foot.addWidget(self._speak_button("خواندن ترجمه با صدا", self.result.text, color))
         v.addLayout(foot)
         QShortcut(QKeySequence("Esc"), self, self.hide)
+
+    def _speak_button(self, tip, get_text, color):
+        b = QToolButton()
+        b.setIcon(glyph_icon(G_SPEAK, color))
+        b.setToolTip(tip)
+        b.setAutoRaise(True)
+        b.clicked.connect(lambda: self.t.speak(get_text()))
+        return b
 
     def open(self, text, hwnd, ocr=False):
         """Show near the mouse (or in the middle of the screen for a typed text)."""

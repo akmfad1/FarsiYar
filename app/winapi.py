@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pyperclip
 
-from .config import APP_DIR, APP_NAME
+from .config import APP_DIR, APP_NAME, ICON_PATH
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -82,14 +82,21 @@ def tap_ctrl(vk):
            _key(VK_CONTROL, flags=KEYEVENTF_KEYUP)])
 
 
+def _tap_each(keys, pause=0.015):
+    """Send key presses (vk, scan, flags) one at a time: Windows 11 Notepad (and maybe others) garbles
+    a fast burst, e.g. 'ab cd' arrives as 'ab dd' or the first characters after backspaces are lost."""
+    for vk, scan, flags in keys:
+        _send([_key(vk, scan, flags), _key(vk, scan, flags | KEYEVENTF_KEYUP)])
+        time.sleep(pause)
+
+
 def send_backspaces(n):
-    _send([_key(VK_BACK, flags=f) for _ in range(n) for f in (0, KEYEVENTF_KEYUP)])
+    _tap_each([(VK_BACK, 0, 0)] * n)
 
 
 def send_text(text):
     units = text.encode("utf-16-le")
-    codes = [int.from_bytes(units[i:i + 2], "little") for i in range(0, len(units), 2)]
-    _send([_key(scan=c, flags=KEYEVENTF_UNICODE | f) for c in codes for f in (0, KEYEVENTF_KEYUP)])
+    _tap_each([(0, int.from_bytes(units[i:i + 2], "little"), KEYEVENTF_UNICODE) for i in range(0, len(units), 2)])
 
 
 def held(vk):
@@ -108,19 +115,27 @@ def wait_modifiers_released(timeout=1.0):
         time.sleep(0.02)
 
 
-def paste_text(text: str):
-    """Put the text on the clipboard and paste it where the cursor is."""
+def clipboard_text() -> str:
+    try:
+        return pyperclip.paste()
+    except pyperclip.PyperclipException:
+        return ""
+
+
+def paste_text(text: str, keep_clipboard=False):
+    """Put the text on the clipboard and paste it where the cursor is (then restore the clipboard)."""
+    old = clipboard_text() if keep_clipboard else ""
     pyperclip.copy(text)
     tap_ctrl(VK_V)
+    if old:
+        time.sleep(0.3)  # the app reads the clipboard after the keys arrive
+        pyperclip.copy(old)
 
 
 def copy_selection(timeout=0.6) -> str:
     """Selected text of the foreground app (via Ctrl+C); the previous clipboard text is restored."""
     wait_modifiers_released()
-    try:
-        old = pyperclip.paste()
-    except pyperclip.PyperclipException:
-        old = ""
+    old = clipboard_text()
     seq = user32.GetClipboardSequenceNumber()
     tap_ctrl(VK_C)
     end = time.time() + timeout
@@ -249,6 +264,6 @@ def set_autostart(on: bool):
     pyw = Path(sys.executable).with_name("pythonw.exe")
     ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{STARTUP_LNK}');"
           f"$s.TargetPath='{pyw}';$s.Arguments='\"{APP_DIR / 'main.py'}\"';"
-          f"$s.WorkingDirectory='{APP_DIR}';$s.Save()")
+          f"$s.WorkingDirectory='{APP_DIR}';$s.IconLocation='{ICON_PATH}';$s.Save()")
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True,
                    creationflags=subprocess.CREATE_NO_WINDOW)

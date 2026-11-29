@@ -7,7 +7,7 @@ from ctypes.wintypes import DWORD, MSG
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QWidget
 
-from .winapi import user32, kernel32
+from .winapi import held, kernel32, user32
 
 MODS = {"ctrl": 0x2, "alt": 0x1, "shift": 0x4, "win": 0x8}
 MOD_NOREPEAT = 0x4000
@@ -24,7 +24,9 @@ VK_NAMES = {vk: name for name, vk in KEYS.items()}
 DISPLAY = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win", "space": "Space",
            "pause": "Pause", "break": "Break", "scrolllock": "Scroll Lock", "esc": "Esc",
            "pageup": "Page Up", "pagedown": "Page Down", "printscreen": "Print Screen",
-           "capslock": "Caps Lock", "numlock": "Num Lock"}
+           "capslock": "Caps Lock", "numlock": "Num Lock", "insert": "Insert", "delete": "Delete",
+           "home": "Home", "end": "End", "tab": "Tab", "enter": "Enter", "backspace": "Backspace",
+           "left": "Left", "right": "Right", "up": "Up", "down": "Down", "apps": "Menu"}
 
 
 def parse(combo: str):
@@ -38,6 +40,12 @@ def parse(combo: str):
         else:
             return None
     return (mods, vk) if vk is not None else None
+
+
+def held_mods() -> int:
+    """Modifier flags (as in MODS) of the Ctrl/Alt/Shift/Win keys that are down now."""
+    keys = {"ctrl": (0x11,), "alt": (0x12,), "shift": (0x10,), "win": (0x5B, 0x5C)}
+    return sum(MODS[m] for m, vks in keys.items() if any(held(vk) for vk in vks))
 
 
 def combo_name(mods, vk) -> str:
@@ -57,12 +65,14 @@ class HotkeyManager(QWidget):
         super().__init__()
         self.hwnd = c_void_p(int(self.winId()))
         self.names = {}  # hotkey id -> action name
+        self.combos = set()  # (modifier flags, vk) of the registered hotkeys
 
     def set_all(self, bindings: dict) -> dict:
         """Replace all hotkeys; returns {name: 'invalid' | 'taken'} (taken: another program owns it)."""
         for i in self.names:
             user32.UnregisterHotKey(self.hwnd, i)
         self.names = {}
+        self.combos = set()
         errors = {}
         for i, (name, combo) in enumerate(bindings.items(), 1):
             parsed = parse(combo) if combo else None
@@ -70,6 +80,7 @@ class HotkeyManager(QWidget):
                 errors[name] = "invalid"
             elif parsed and user32.RegisterHotKey(self.hwnd, i, parsed[0] | MOD_NOREPEAT, parsed[1]):
                 self.names[i] = name
+                self.combos.add(parsed)
             elif parsed:
                 errors[name] = "taken"
         return errors
@@ -83,6 +94,11 @@ class HotkeyManager(QWidget):
 
 
 # ---------- low-level hook ----------
+
+class MSLLHOOKSTRUCT(Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long), ("mouseData", DWORD), ("flags", DWORD),
+                ("time", DWORD), ("dwExtraInfo", c_size_t)]
+
 
 class KBDLLHOOKSTRUCT(Structure):
     _fields_ = [("vkCode", DWORD), ("scanCode", DWORD), ("flags", DWORD), ("time", DWORD),
@@ -98,17 +114,19 @@ kernel32.GetModuleHandleW.restype = c_void_p
 WH_KEYBOARD_LL, WH_MOUSE_LL = 13, 14
 WM_KEYDOWN, WM_SYSKEYDOWN = 0x100, 0x104
 MOUSE_DOWNS = {0x201, 0x204, 0x207}  # left, right, middle button down
+WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
 LLKHF_INJECTED = 0x10
 
 
 class KeyboardHook:
     """Watches (never blocks) keys and mouse clicks on its own thread.
 
-    on_key(vk, down) and on_click() run on the hook thread and must return fast.
+    on_key(vk, down) and on_mouse(message, x, y) run on the hook thread and must return fast; on_mouse gets
+    the button downs and the left-button up.
     """
 
-    def __init__(self, on_key, on_click):
-        self.on_key, self.on_click = on_key, on_click
+    def __init__(self, on_key, on_mouse):
+        self.on_key, self.on_mouse = on_key, on_mouse
         # keep references: the callbacks must outlive the hooks
         self._kb = HOOKPROC(self._kb_proc)
         self._mouse = HOOKPROC(self._mouse_proc)
@@ -135,9 +153,10 @@ class KeyboardHook:
         return user32.CallNextHookEx(None, code, wparam, lparam)
 
     def _mouse_proc(self, code, wparam, lparam):
-        if code >= 0 and wparam in MOUSE_DOWNS:
+        if code >= 0 and (wparam in MOUSE_DOWNS or wparam == WM_LBUTTONUP):
             try:
-                self.on_click()
+                m = MSLLHOOKSTRUCT.from_address(lparam)
+                self.on_mouse(wparam, m.x, m.y)
             except Exception as e:
                 print("hook error:", e)
         return user32.CallNextHookEx(None, code, wparam, lparam)

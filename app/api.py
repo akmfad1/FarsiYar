@@ -86,3 +86,12 @@ def translate_google(text: str, target: str) -> str:
                       data={"q": text}, timeout=15)
     r.raise_for_status()
     return "".join(part[0] for part in r.json()[0] if part and part[0]).strip()
+
+
+def speech(cfg, text: str) -> bytes:
+    """Text to speech (MP3) with an OpenAI-compatible model; it reads Persian and English."""
+    r = requests.post(f"{cfg['api_base']}/audio/speech", headers=_auth(cfg["api_key"]), timeout=60,
+                      json={"model": cfg["tts_model"], "input": text, "voice": "alloy", "response_format": "mp3"})
+    if not r.ok:
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+    return r.content
