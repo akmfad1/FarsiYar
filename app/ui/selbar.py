@@ -46,7 +46,7 @@ class SelectionBar(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.down = None     # (x, y, over text) of the last left-button down
-        self.last_up = (0, 0, 0.0)
+        self.last_up = (0, 0, 0.0, 0)  # x, y, time, clicks in a row
         self.double_click = user32.GetDoubleClickTime() / 1000
         self.shown = False   # read by the hook thread
 
@@ -81,12 +81,15 @@ class SelectionBar(QWidget):
             self.down = (x, y, cursor_handle() not in NOT_TEXT)
         elif msg == WM_LBUTTONUP and self.down:
             (dx, dy, over_text), now = self.down, time.time()
-            lx, ly, lt = self.last_up
+            lx, ly, lt, count = self.last_up
             dragged = abs(x - dx) + abs(y - dy) >= DRAG
-            double = now - lt < self.double_click and abs(x - lx) + abs(y - ly) < 6
-            self.last_up = (x, y, 0.0 if double else now)  # a third click is not another double-click
+            # double- and triple-click (word, line or paragraph); a drag starts a new count
+            clicks = count + 1 if not dragged and now - lt < self.double_click and abs(x - lx) + abs(y - ly) < 6 else 1
+            self.last_up = (x, y, now, clicks)
             self.down = None
-            if over_text and (dragged or double) and self.app.cfg["selection_bar"] and not self.app.paused:
+            # a drag may start beside the text (arrow) or on a link (hand) and still end over text
+            over_text = over_text or (dragged and cursor_handle() not in NOT_TEXT)
+            if over_text and (dragged or clicks >= 2) and self.app.cfg["selection_bar"] and not self.app.paused:
                 self.wanted.emit()
 
     def on_key(self):
