@@ -86,7 +86,7 @@
 ## نصب روی این کامپیوتر
 
 - **نسخه قبلی (فقط تایپ صوتی):** هنوز از `%LOCALAPPDATA%\Programs\PersianDictation\` اجرا می‌شود و میانبر `Persian Dictation.lnk` در Startup دارد. نسخه تازه هنوز نصب نشده است.
-- **Mahou:** در `%LOCALAPPDATA%\Programs\Mahou` نصب است و با ویندوز اجرا می‌شود. Pause و Shift+Pause را می‌گیرد و هنگام آزمایش تبدیل چیدمان باید بسته باشد.
+- **Mahou:** در ۹ آذر ۱۴۰۵ حذف شد. پوشه و میانبرهای Startup و منوی Start به سطل بازیافت رفتند. میانبرهای Pause و Shift+Pause دیگر گرفته نمی‌شوند.
 - **میانبر Startup نسخه تازه:** `Persian Assistant.lnk`، که از صفحه «عمومی» ساخته می‌شود.
 
 ## تصمیم‌ها و نکته‌ها

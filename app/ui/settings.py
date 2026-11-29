@@ -242,14 +242,6 @@ class SettingsWindow(QWidget):
             h.addWidget(self.switch(key), 0, Qt.AlignVCenter)
             cv.addLayout(h)
         self.bind("hotkeys", self.refresh_feature_hints)
-
-        clear = QPushButton("پاک کردن")
-        clear.clicked.connect(self.app.dictation.clear_history)
-        cv = self.card(v, "۱۰ متن آخر تایپ صوتی", clear)
-        self.history_list = QVBoxLayout()
-        self.history_list.setSpacing(8)
-        cv.addLayout(self.history_list)
-        self.refresh_history()
         self.bind("hotkeys", self.refresh_status)
 
     def refresh_feature_hints(self):
@@ -317,6 +309,13 @@ class SettingsWindow(QWidget):
         self.row(cv, "زبان گفتار", self.combo("language", [(n, c) for c, n in SPEECH_LANGS.items()]))
         self.row(cv, "اصلاح کلمه‌های لاتین", self.switch("fix_latin"))
         self.row(cv, "مدل اصلاح", self.combo("fix_model", [(m, m) for m in CHAT_MODELS], editable=True))
+        clear = QPushButton("پاک کردن")
+        clear.clicked.connect(self.app.dictation.clear_history)
+        cv = self.card(v, "۱۰ متن آخر", clear)
+        self.history_list = QVBoxLayout()
+        self.history_list.setSpacing(8)
+        cv.addLayout(self.history_list)
+        self.refresh_history()
 
     def page_translate(self, v):
         models = [(m, m) for m in CHAT_MODELS]
