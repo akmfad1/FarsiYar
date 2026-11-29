@@ -259,7 +259,7 @@ class Translator(QObject):
             self.player.setAudioOutput(QAudioOutput(self.player))
         self.player.stop()
         self.player.setSource(QUrl())  # release the file before overwriting it
-        path = Path(tempfile.gettempdir()) / "persian_assistant_speech.mp3"
+        path = Path(tempfile.gettempdir()) / "farsiyar_speech.mp3"
         path.write_bytes(mp3)
         self.player.setSource(QUrl.fromLocalFile(str(path)))
         self.player.play()

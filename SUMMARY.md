@@ -1,4 +1,4 @@
-# خلاصه کار: دستیار فارسی (Persian Assistant)
+# خلاصه کار: فارسی‌یار (FarsiYar)
 
 تاریخ: ۲۸ نوامبر ۲۰۲۶ (۷ آذر ۱۴۰۵)
 
@@ -53,7 +53,7 @@
 ## افزوده‌های ۹ آذر ۱۴۰۵
 
 - **آیکون در تسک‌بار:** pythonw پنجره‌ها را زیر شناسه Python گروه می‌کرد و آیکون Python نشان داده می‌شد.
-  `SetCurrentProcessExplicitAppUserModelID("PersianAssistant")` پیش از ساختن QApplication این را درست کرد.
+  `SetCurrentProcessExplicitAppUserModelID("FarsiYar")` پیش از ساختن QApplication این را درست کرد.
   `app.ico` هر بار هنگام اجرا از آیکون کشیده‌شده ساخته می‌شود و میانبر Startup آن را دارد. میانبری که پیش‌تر ساخته
   شده، با یک بار خاموش و روشن کردن «اجرا با روشن شدن ویندوز» آیکون می‌گیرد. کنار ساعت حباب سفید «ف» کشیده می‌شود.
 - **روشن و خاموش کردن قابلیت‌ها:** `FEATURE_HOTKEYS` در `config.py` نشان می‌دهد هر کلید روشن و خاموش کدام میانبرها را
@@ -68,6 +68,13 @@
   `widgets.py` گزینه متن سند را هم تنظیم می‌کند.
 - **آزمایش با موس تزریقی:** روی چند نمایشگر، مختصات مطلق باید با `MOUSEEVENTF_VIRTUALDESK` و متریک‌های 76 تا 79
   (صفحه مجازی) ساخته شوند. `set_cfg` باید از رشته رابط کاربری صدا زده شود، چون `RegisterHotKey` به رشته پنجره بسته است.
+
+## تغییر نام به فارسی‌یار (۹ آذر ۱۴۰۵)
+
+نام برنامه از «دستیار فارسی» (Persian Assistant) به «فارسی‌یار» (FarsiYar) تغییر کرد. پوشه پروژه از
+`D:\Python_Source\PersianDictation` به `D:\Python_Source\FarsiYar` رفت و مخزن GitHub از `PersianDictation` به
+`FarsiYar`. نام قفل اجرای یک‌باره (`FarsiYarSingleInstance`)، شناسه تسک‌بار (`FarsiYar`) و میانبر Startup
+(`FarsiYar.lnk`) هم عوض شدند. میانبر قبلی `Persian Assistant.lnk` حذف شد.
 
 ## فایل‌ها
 
@@ -85,9 +92,9 @@
 
 ## نصب روی این کامپیوتر
 
-- **نسخه قبلی (فقط تایپ صوتی):** هنوز از `%LOCALAPPDATA%\Programs\PersianDictation\` اجرا می‌شود و میانبر `Persian Dictation.lnk` در Startup دارد. نسخه تازه هنوز نصب نشده است.
+- **نسخه قبلی (فقط تایپ صوتی):** در ۹ آذر ۱۴۰۵ حذف شد. پوشه `%LOCALAPPDATA%\Programs\PersianDictation\` و میانبرهای `Persian Dictation.lnk` در Startup و منوی Start به سطل بازیافت رفتند.
 - **Mahou:** در ۹ آذر ۱۴۰۵ حذف شد. پوشه و میانبرهای Startup و منوی Start به سطل بازیافت رفتند. میانبرهای Pause و Shift+Pause دیگر گرفته نمی‌شوند.
-- **میانبر Startup نسخه تازه:** `Persian Assistant.lnk`، که از صفحه «عمومی» ساخته می‌شود.
+- **میانبر Startup:** `FarsiYar.lnk`، که از صفحه «عمومی» ساخته می‌شود. روشن است و آیکون `app.ico` را دارد.
 
 ## تصمیم‌ها و نکته‌ها
 

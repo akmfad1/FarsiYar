@@ -1,4 +1,4 @@
 @echo off
-title Persian Assistant
+title FarsiYar
 python "%~dp0main.py"
 pause

@@ -4,8 +4,8 @@ import json
 import time
 from pathlib import Path
 
-APP_NAME = "Persian Assistant"
-APP_TITLE = "دستیار فارسی"
+APP_NAME = "FarsiYar"
+APP_TITLE = "فارسی‌یار"
 APP_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = APP_DIR / "config.json"
 HISTORY_PATH = APP_DIR / "history.json"

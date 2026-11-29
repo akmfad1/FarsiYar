@@ -1,4 +1,4 @@
-"""Persian Assistant: voice typing, translation and keyboard-layout fixing from the tray.
+"""FarsiYar (فارسی‌یار): voice typing, translation and keyboard-layout fixing from the tray.
 
 Hotkeys: dictation, translate the selected text, read text from the screen (OCR), and retype the
 last word/line/selection with the other keyboard layout. All are set in the settings window.
@@ -245,11 +245,11 @@ def main():
     else:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     # one instance only, so the hotkeys are not registered twice
-    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "PersianAssistantSingleInstance")
+    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "FarsiYarSingleInstance")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         return
     # own taskbar identity, so Windows shows our icon instead of Python's
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PersianAssistant")
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FarsiYar")
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setLayoutDirection(Qt.RightToLeft)
