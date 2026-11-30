@@ -248,8 +248,10 @@ class SettingsWindow(QWidget):
 
     def refresh_feature_hints(self):
         for key, (_, text) in FEATURES.items():
-            combos = [display(self.app.cfg["hotkeys"][n]) for n in FEATURE_HOTKEYS[key] if self.app.cfg["hotkeys"][n]]
-            self.feature_hints[key].setText(text + (f"  میانبر: {'، '.join(combos)}" if combos else ""))
+            # each combo is one left-to-right unit that never breaks across lines
+            combos = ["⁦" + display(self.app.cfg["hotkeys"][n]).replace(" ", " ") + "⁩"
+                      for n in FEATURE_HOTKEYS[key] if self.app.cfg["hotkeys"][n]]
+            self.feature_hints[key].setText(text + (f"\nمیانبر: {'، '.join(combos)}" if combos else ""))
 
     def refresh_status(self, *_):
         state = self.app.dictation.state
