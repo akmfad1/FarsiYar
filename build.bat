@@ -8,6 +8,7 @@ python -c "from PySide6.QtWidgets import QApplication; a = QApplication([]); fro
 python -m PyInstaller --noconfirm --clean --windowed --name FarsiYar --icon app.ico ^
     --add-data "data;data" --add-data "app\ui\style.qss;app\ui" main.py || goto :fail
 copy /y README.md dist\FarsiYar\ >nul
+copy /y LICENSE dist\FarsiYar\ >nul
 powershell -NoProfile -Command "Compress-Archive -Force dist\FarsiYar dist\FarsiYar.zip" || goto :fail
 echo.
 echo Done: dist\FarsiYar.zip
