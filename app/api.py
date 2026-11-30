@@ -5,7 +5,9 @@ import re
 
 import requests
 
-from .config import LOG_PATH
+from .config import APP_VERSION, LOG_PATH
+
+RELEASE_URL = "https://api.github.com/repos/akmfad1/FarsiYar/releases/latest"
 
 
 def _auth(key):
@@ -95,3 +97,18 @@ def speech(cfg, text: str) -> bytes:
     if not r.ok:
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
     return r.content
+
+
+def _version(text):
+    return tuple(int(n) for n in text.split("."))
+
+
+def new_release():
+    """(version, page address) of a GitHub release newer than this one, else None."""
+    r = requests.get(RELEASE_URL, timeout=10)
+    if r.status_code == 404:  # nothing released yet
+        return None
+    r.raise_for_status()
+    data = r.json()
+    version = data["tag_name"].lstrip("v")
+    return (version, data["html_url"]) if _version(version) > _version(APP_VERSION) else None

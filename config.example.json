@@ -1,4 +1,12 @@
 {
+  "dictation_on": true,
+  "translate_on": true,
+  "ocr_on": true,
+  "text_menu_on": true,
+  "selection_bar": true,
+  "layout_on": true,
+  "autoswitch": false,
+  "snippets_on": true,
   "api_base": "https://api.hormouz.net/v1",
   "api_key": "",
   "model": "elevenlabs/scribe-v2",
@@ -15,12 +23,13 @@
   "target_for_persian": "en",
   "target_for_other": "fa",
   "dictionary": true,
+  "tts_model": "openai/gpt-4o-mini-tts",
   "layouts": [],
   "switch_layout": true,
-  "autoswitch": false,
   "autoswitch_min": 3,
   "autoswitch_ignore": [],
   "excluded_apps": [],
+  "snippets": {},
   "theme": "auto",
   "hotkeys": {
     "dictate": "ctrl+alt+space",
@@ -30,6 +39,8 @@
     "convert_line": "shift+pause",
     "convert_selection": "scrolllock",
     "translate_window": "",
+    "translate_replace": "ctrl+alt+r",
+    "text_menu": "ctrl+alt+e",
     "toggle_hotkeys": ""
   }
 }

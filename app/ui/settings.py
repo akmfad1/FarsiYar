@@ -7,9 +7,9 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel
                                QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
                                QToolButton, QVBoxLayout, QWidget)
 
-from ..api import check_connection
+from ..api import check_connection, new_release
 from ..audio import input_devices
-from ..config import APP_TITLE, DEFAULT_HOTKEYS, FEATURE_HOTKEYS
+from ..config import APP_TITLE, APP_VERSION, DEFAULT_HOTKEYS, FEATURE_HOTKEYS
 from ..dictation import COLORS, STATUS_TEXT
 from ..hotkeys import display
 from ..translator import TARGET_LANGS
@@ -54,6 +54,7 @@ G_COPY, G_RESET, G_SNIPPET, G_DELETE, G_CLEAR = 0xE8C8, 0xE777, 0xE70F, 0xE74D, 
 
 class SettingsWindow(QWidget):
     conn_done = Signal(str)
+    update_done = Signal(str)
 
     def __init__(self, app):
         super().__init__()
@@ -104,6 +105,7 @@ class SettingsWindow(QWidget):
         app.dictation.history_changed.connect(self.refresh_history)
         app.translator.history_changed.connect(self.refresh_translations)
         self.conn_done.connect(self.conn_label.setText)
+        self.update_done.connect(self.update_label.setText)
 
     # ---------- building blocks ----------
 
@@ -580,6 +582,26 @@ class SettingsWindow(QWidget):
         self.row(cv, "اجرا با روشن شدن ویندوز", auto)
         cv.addWidget(auto_err)
         self.row(cv, "تم", self.combo("theme", [("هماهنگ با ویندوز", "auto"), ("روشن", "light"), ("تیره", "dark")]))
+
+        check = QPushButton("بررسی نسخه تازه")
+        self.update_label = self.hint("")
+        self.update_label.setOpenExternalLinks(True)
+
+        def run_check():
+            self.update_label.setText("در حال بررسی…")
+
+            def work():
+                try:
+                    release = new_release()
+                    msg = (f'نسخه {release[0]} منتشر شده است: <a href="{release[1]}">دریافت</a>' if release
+                           else "✓ تازه‌ترین نسخه را دارید.")
+                except Exception as e:
+                    msg = f"✗ بررسی انجام نشد: {type(e).__name__}"
+                self.update_done.emit(msg)
+            threading.Thread(target=work, daemon=True).start()
+        check.clicked.connect(run_check)
+        self.row(cv, f"نسخه {APP_VERSION}", check)
+        cv.addWidget(self.update_label)
 
     def closeEvent(self, e):
         e.ignore()

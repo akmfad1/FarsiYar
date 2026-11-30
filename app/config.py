@@ -7,6 +7,7 @@ from pathlib import Path
 
 APP_NAME = "FarsiYar"
 APP_TITLE = "فارسی‌یار"
+APP_VERSION = "1.0.0"  # a release is tagged v<APP_VERSION>
 FROZEN = getattr(sys, "frozen", False)  # running as the PyInstaller exe
 # APP_DIR: user files (settings, history, log); next to the exe when frozen
 APP_DIR = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent.parent

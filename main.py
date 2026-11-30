@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication, QMenu, QStyleFactory, QSystemTrayIcon
 
+from app.api import new_release
 from app.config import APP_DIR, APP_TITLE, FEATURE_HOTKEYS, ICON_PATH, RES_DIR, load_config, save_config
 from app.dictation import COLORS, STATUS_TEXT, Dictation
 from app.hotkeys import HotkeyManager, KeyboardHook, display
@@ -30,6 +31,7 @@ def threaded(fn):
 
 class App(QObject):
     cfg_changed = Signal(list)  # names of the changed settings
+    update_found = Signal(str)  # version of a newer release
 
     def __init__(self, qapp):
         super().__init__()
@@ -79,8 +81,19 @@ class App(QObject):
         self.layout.start()
         self.hook.start()
         print("Ready. Hotkeys:", self.cfg["hotkeys"])
+        self.update_found.connect(lambda v: self.notify(f"نسخه {v} منتشر شده است. از صفحه «عمومی» دریافت کنید."))
+        threaded(self.check_update)()
         if not self.cfg["api_key"]:
             self.open_settings("عمومی")
+
+    def check_update(self):  # worker thread; silent when offline or up to date
+        try:
+            release = new_release()
+        except Exception as e:
+            print("update check failed:", e)
+            return
+        if release:
+            self.update_found.emit(release[0])
 
     # ---------- settings ----------
 
