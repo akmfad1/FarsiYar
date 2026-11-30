@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication, QMenu, QStyleFactory, QSystemTrayIcon
 
-from app.config import APP_DIR, APP_TITLE, FEATURE_HOTKEYS, ICON_PATH, load_config, save_config
+from app.config import APP_DIR, APP_TITLE, FEATURE_HOTKEYS, ICON_PATH, RES_DIR, load_config, save_config
 from app.dictation import COLORS, STATUS_TEXT, Dictation
 from app.hotkeys import HotkeyManager, KeyboardHook, display
 from app.layoutfix import LayoutFixer
@@ -20,7 +20,7 @@ from app.ui.selbar import SelectionBar
 from app.ui.widgets import RecordingIndicator, app_icon, copy_text
 from app.winapi import keyboard_layouts
 
-QSS = (APP_DIR / "app" / "ui" / "style.qss").read_text(encoding="utf-8")
+QSS = (RES_DIR / "app" / "ui" / "style.qss").read_text(encoding="utf-8")
 
 
 def threaded(fn):

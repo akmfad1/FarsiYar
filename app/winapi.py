@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pyperclip
 
-from .config import APP_DIR, APP_NAME, ICON_PATH
+from .config import APP_DIR, APP_NAME, FROZEN, ICON_PATH
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -261,9 +261,12 @@ def set_autostart(on: bool):
     if not on:
         STARTUP_LNK.unlink(missing_ok=True)
         return
-    pyw = Path(sys.executable).with_name("pythonw.exe")
+    if FROZEN:
+        target, args = sys.executable, ""
+    else:
+        target, args = Path(sys.executable).with_name("pythonw.exe"), f'"{APP_DIR / "main.py"}"'
     ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{STARTUP_LNK}');"
-          f"$s.TargetPath='{pyw}';$s.Arguments='\"{APP_DIR / 'main.py'}\"';"
+          f"$s.TargetPath='{target}';$s.Arguments='{args}';"
           f"$s.WorkingDirectory='{APP_DIR}';$s.IconLocation='{ICON_PATH}';$s.Save()")
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True,
                    creationflags=subprocess.CREATE_NO_WINDOW)

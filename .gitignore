@@ -7,3 +7,6 @@ app.log
 dictation.log
 __pycache__/
 *.pyc
+build/
+dist/
+*.spec

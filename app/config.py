@@ -1,18 +1,23 @@
 """Settings (config.json) and the recent-text lists (history.json, translations.json)."""
 import copy
 import json
+import sys
 import time
 from pathlib import Path
 
 APP_NAME = "FarsiYar"
 APP_TITLE = "فارسی‌یار"
-APP_DIR = Path(__file__).resolve().parent.parent
+FROZEN = getattr(sys, "frozen", False)  # running as the PyInstaller exe
+# APP_DIR: user files (settings, history, log); next to the exe when frozen
+APP_DIR = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent.parent
+# RES_DIR: read-only files shipped with the app (word lists, style sheet)
+RES_DIR = Path(sys._MEIPASS) if FROZEN else APP_DIR
 CONFIG_PATH = APP_DIR / "config.json"
 HISTORY_PATH = APP_DIR / "history.json"
 TRANSLATIONS_PATH = APP_DIR / "translations.json"
 LOG_PATH = APP_DIR / "last_response.json"
 ICON_PATH = APP_DIR / "app.ico"  # written at start from the drawn icon
-DATA_DIR = APP_DIR / "data"
+DATA_DIR = RES_DIR / "data"
 HISTORY_SIZE = 10
 
 DEFAULT_HOTKEYS = {
