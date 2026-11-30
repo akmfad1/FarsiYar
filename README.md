@@ -102,7 +102,7 @@ pythonw main.py
 |---|---|
 | `main.py` | شروع برنامه، آیکون کنار ساعت، اتصال میانبرها به کارها |
 | `app/config.py` | تنظیمات (`config.json`) و ۱۰ متن آخر (`history.json`) |
-| `app/api.py` | API هرمز (گفتار به متن، chat، تصویر) و Google Translate |
+| `app/api.py` | API هرمز (گفتار به متن، chat، تصویر)، Google Translate و بررسی نسخه تازه |
 | `app/audio.py` | ضبط از میکروفون و بوق |
 | `app/winapi.py` | ctypes: تایپ با SendInput، کلیپ‌بورد، چیدمان‌های کیبورد، اجرای خودکار |
 | `app/hotkeys.py` | میانبرهای سراسری (`RegisterHotKey`) و hook سطح پایین کیبورد و موس |
