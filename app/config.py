@@ -28,6 +28,7 @@ DEFAULT_HOTKEYS = {
     "convert_word": "pause",
     "convert_line": "shift+pause",
     "convert_selection": "scrolllock",
+    "fix_line": "alt+pause",
     "translate_window": "",
     "translate_replace": "ctrl+alt+r",
     "text_menu": "ctrl+alt+e",
@@ -40,7 +41,7 @@ FEATURE_HOTKEYS = {
     "ocr_on": ("ocr",),
     "text_menu_on": ("text_menu",),
     "selection_bar": (),
-    "layout_on": ("convert_word", "convert_line", "convert_selection"),
+    "layout_on": ("convert_word", "convert_line", "convert_selection", "fix_line"),
     "autoswitch": (),
     "snippets_on": (),
 }
@@ -65,6 +66,7 @@ DEFAULT_CONFIG = {
     "tts_model": "openai/gpt-4o-mini-tts",
     "layouts": [],  # two layout handles as hex strings; [] = first two installed
     "switch_layout": True,
+    "spell_ai": True,  # the line fix also corrects spelling and typos with fix_model
     "autoswitch": False,
     "autoswitch_min": 3,
     "autoswitch_ignore": [],

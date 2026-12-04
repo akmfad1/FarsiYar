@@ -62,6 +62,7 @@ class App(QObject):
             "convert_word": threaded(self.layout.convert),
             "convert_line": threaded(lambda: self.layout.convert(whole_line=True)),
             "convert_selection": threaded(self.layout.convert_selection),
+            "fix_line": threaded(self.layout.fix_line),
             "toggle_hotkeys": self.toggle_paused,
         }
         self.tray = Tray(self)

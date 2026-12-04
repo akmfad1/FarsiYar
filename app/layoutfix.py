@@ -2,11 +2,13 @@
 import re
 import threading
 
+from .api import chat
 from .config import DATA_DIR
 from .hotkeys import MOUSE_DOWNS, held_mods
 from .winapi import (CHAR_VKS, MODIFIER_VKS, VK_BACK, VK_SHIFT, combo_held, convert_text, copy_selection,
-                     foreground, held, layout_lang, layout_table, paste_text, process_name, send_backspaces,
-                     send_text, source_layout, switch_layout, thread_layout, wait_modifiers_released)
+                     foreground, held, layout_lang, layout_table, paste_text, process_name, select_to_line_start,
+                     send_backspaces, send_text, source_layout, switch_layout, thread_layout,
+                     wait_modifiers_released)
 
 SPACE = 0x20
 CHAR_KEYS = set(CHAR_VKS)
@@ -16,6 +18,12 @@ RESET_KEYS = {0x0D, 0x09, 0x1B, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 
 MAX_KEYS = 300
 ARABIC_FORMS = str.maketrans("يك", "یک")
 EDGES = re.compile(r"^\W+|\W+$")
+SPELL_PROMPT = (
+    "The user's text was typed quickly and may have typos. Fix only spelling mistakes and typos: missing, "
+    "extra, swapped or wrong letters, and a missing letter or verb ending that the context makes obvious "
+    "(e.g. 'چه پینهادی دار؟' -> 'چه پیشنهادی داری؟'). If it is Persian, also use the half-space (ZWNJ) where "
+    "needed, Persian ی and ک, and Persian punctuation (، ؛ ؟). Do not change correct words; do not rephrase, "
+    "reorder, translate or add anything. Reply with the corrected text only.")
 
 
 def normalize(word):
@@ -23,8 +31,13 @@ def normalize(word):
 
 
 def load_words(lang):
+    """word -> rank in [0, 1): the lists are sorted by frequency, most common first."""
     path = DATA_DIR / f"words_{lang}.txt"
-    return set(path.read_text(encoding="utf-8").translate(ARABIC_FORMS).split()) if path.exists() else set()
+    words = path.read_text(encoding="utf-8").translate(ARABIC_FORMS).split() if path.exists() else []
+    ranks = {}
+    for i, w in enumerate(words):
+        ranks.setdefault(w, i / len(words))
+    return ranks
 
 
 class LayoutFixer:
@@ -38,6 +51,7 @@ class LayoutFixer:
         self.lock = threading.Lock()
         self.auto_forms = None  # both forms of the last automatic conversion, for undo
         self.words = None  # loaded in the background; automatic detection waits for it
+        self.fixed = None  # (before, after) of the last line fix, for undo
 
     @property
     def cfg(self):
@@ -57,6 +71,7 @@ class LayoutFixer:
     def _reset(self):
         self.keys.clear()
         self.auto_forms = None
+        self.fixed = None
 
     # ---------- hook thread ----------
 
@@ -84,7 +99,7 @@ class LayoutFixer:
             if vk == VK_BACK:
                 if self.keys:
                     self.keys.pop()
-                self.auto_forms = None
+                self.auto_forms = self.fixed = None
                 return
             if vk not in CHAR_KEYS:
                 return  # Pause, F keys…: leave the buffer as it is
@@ -96,6 +111,7 @@ class LayoutFixer:
             self.keys.append([vk, shift, hkl])
             del self.keys[:-MAX_KEYS]
             self.auto_forms = None
+            self.fixed = None
             if vk == SPACE and not self._check_snippet() and self.cfg["autoswitch"] and self.words:
                 self._check_auto()
 
@@ -189,3 +205,95 @@ class LayoutFixer:
         paste_text(convert_text(text, src, dst))
         if self.cfg["switch_layout"]:
             switch_layout(dst)
+
+    def fix_layout(self, text):
+        """(text, layout of its last word): each word retyped with the layout that makes it a real word.
+        Any other word follows the other words typed with its layout (converted or kept)."""
+        a, b = self.app.layout_pair()
+        langs = {a: layout_lang(a), b: layout_lang(b)}
+        if a == b or not all(langs.values()) or not self.words:
+            return text, None
+        parts = re.split(r"(\s+)", text)
+        words = []  # [index in parts, typed layout, {layout: form}, chosen layout or None]
+        votes = {a: [0, 0], b: [0, 0]}  # typed layout -> [kept, converted]
+        for i, w in enumerate(parts):
+            if not w or w.isspace():
+                continue
+            src = source_layout(w, a, b)
+            dst = b if src == a else a
+            forms = {src: w, dst: convert_text(w, src, dst)}
+            if not any(c.isalpha() for c in w + forms[dst]):  # numbers, '?'; but ',' is "و"
+                continue
+            scores = {}  # layout -> (characters lost as punctuation, rank) if a word
+            for h, form in forms.items():
+                n = normalize(form)
+                if n in self.words[langs[h]]:
+                    scores[h] = (len(form) - len(n), self.words[langs[h]][n])
+            chosen = next(iter(scores)) if len(scores) == 1 else None
+            if len(scores) == 2:  # ']i' is "i" and "چه"; 'lk' is a rare word, "من" a common one
+                (s_lost, s_rank), (d_lost, d_rank) = scores[src], scores[dst]
+                if s_lost != d_lost:
+                    chosen = src if s_lost < d_lost else dst
+                elif max(s_rank, d_rank) > 10 * min(s_rank, d_rank):
+                    chosen = src if s_rank < d_rank else dst
+            if chosen:
+                votes[src][chosen != src] += 1
+            words.append([i, src, forms, chosen])
+        last = None
+        for i, src, forms, chosen in words:
+            if chosen is None:
+                kept, converted = votes[src]
+                chosen = next(h for h in forms if h != src) if converted > kept else src
+            parts[i] = forms[chosen]
+            last = chosen
+        return "".join(parts), last
+
+    def fix_line(self):
+        """Retype the last line with the right layout word by word, then fix its spelling (AI);
+        again right away to undo."""
+        wait_modifiers_released()
+        with self.lock:
+            undo, self.fixed = self.fixed, None
+            keys = list(self.keys)
+        if undo:
+            send_backspaces(len(undo[1]))
+            paste_text(undo[0], keep_clipboard=True)
+            return
+        if keys:
+            before = self.render(keys)
+        else:  # the caret moved since the line was typed: take it from the screen
+            select_to_line_start()
+            before = copy_selection()
+            if not before or "\n" in before.strip("\r\n"):
+                return
+        after, layout = self.fix_layout(before)
+        cfg = self.cfg
+        if cfg["spell_ai"] and cfg["api_key"] and after.strip():
+            dictation = self.app.dictation
+            busy = dictation.state == "idle"
+            if busy:
+                dictation.set_state("busy")
+            try:
+                core = after.strip()
+                out = chat(cfg, cfg["fix_model"], SPELL_PROMPT, core).strip()
+                if out and len(out) < 2 * len(core) + 20:  # a reply, not an essay
+                    after = after[:len(after) - len(after.lstrip())] + out + after[len(after.rstrip()):]
+            except Exception as e:
+                print("spell fix error:", e)
+                self.app.translator.notice.emit(f"اصلاح املایی انجام نشد: {str(e)[:150]}")
+            finally:
+                if busy and dictation.state == "busy":
+                    dictation.set_state("idle")
+        with self.lock:
+            if self.keys != keys:
+                return  # typing went on or the caret moved while waiting: the line is not where it was
+            if after == before and keys:
+                return  # (a selected line is pasted back as it was, so the selection goes)
+            self.keys.clear()
+            self.auto_forms = None
+            self.fixed = (before, after) if after != before else None
+        if keys:
+            send_backspaces(len(before))
+        paste_text(after, keep_clipboard=True)
+        if layout and cfg["switch_layout"]:
+            switch_layout(layout)

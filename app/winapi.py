@@ -18,6 +18,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 VK_BACK, VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL = 0x08, 0x10, 0x11, 0x12, 0x14
 VK_C, VK_V, VK_LWIN, VK_RWIN = 0x43, 0x56, 0x5B, 0x5C
+VK_HOME, VK_MASK = 0x24, 0xE8  # 0xE8: unassigned
 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0002, 0x0004
 WM_INPUTLANGCHANGEREQUEST = 0x0050
 MODIFIER_VKS = {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, *range(0xA0, 0xA6)}
@@ -90,6 +91,12 @@ def _tap_each(keys, pause=0.015):
         time.sleep(pause)
 
 
+def select_to_line_start():
+    """Shift+Home."""
+    _send([_key(VK_SHIFT), _key(VK_HOME), _key(VK_HOME, flags=KEYEVENTF_KEYUP),
+           _key(VK_SHIFT, flags=KEYEVENTF_KEYUP)])
+
+
 def send_backspaces(n):
     _tap_each([(VK_BACK, 0, 0)] * n)
 
@@ -110,6 +117,10 @@ def combo_held():
 
 def wait_modifiers_released(timeout=1.0):
     """Hotkeys fire while Ctrl/Alt/Shift are still held; wait so they don't mix with sent keys."""
+    if any(held(vk) for vk in (VK_MENU, VK_LWIN, VK_RWIN)):
+        # the hotkey's key never reached the app, so releasing Alt alone would open its menu bar (Win:
+        # the Start menu); an unassigned key in between prevents that
+        _send([_key(VK_MASK), _key(VK_MASK, flags=KEYEVENTF_KEYUP)])
     end = time.time() + timeout
     while time.time() < end and (held(VK_SHIFT) or combo_held()):
         time.sleep(0.02)
