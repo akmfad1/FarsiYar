@@ -32,6 +32,7 @@ DEFAULT_HOTKEYS = {
     "translate_window": "",
     "translate_replace": "ctrl+alt+r",
     "text_menu": "ctrl+alt+e",
+    "dates": "",
     "toggle_hotkeys": "",
 }
 # feature switch -> the hotkeys it owns (off: they are not registered)

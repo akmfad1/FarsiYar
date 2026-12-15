@@ -1,7 +1,7 @@
 """Main window: right-hand sidebar with pages. Every change is saved at once."""
 import threading
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QCalendar, QDate, QDateTime, QLocale, QSize, Qt, QTime, QTimer, Signal
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
@@ -33,6 +33,7 @@ ACTION_TITLES = {
     "convert_line": "تبدیل آخرین خط به چیدمان دیگر",
     "convert_selection": "تبدیل متن انتخاب‌شده به چیدمان دیگر",
     "fix_line": "اصلاح آخرین خط (چیدمان و املا)",
+    "dates": "باز کردن صفحه تبدیل تاریخ",
     "toggle_hotkeys": "توقف و ادامه همه میانبرها",
 }
 FEATURES = {  # switch -> title, description (the order of the list on the home page)
@@ -51,7 +52,30 @@ HOTKEY_ERRORS = {"taken": "برنامه دیگری این میانبر را گر
 # Segoe Fluent Icons glyphs
 G_HOME, G_MIC, G_GLOBE, G_KEYBOARD, G_SHORTCUT, G_SETTINGS = 0xE80F, 0xE720, 0xE774, 0xE765, 0xE945, 0xE713
 G_COPY, G_RESET, G_SNIPPET, G_DELETE, G_CLEAR = 0xE8C8, 0xE777, 0xE70F, 0xE74D, 0xE711
+G_CALENDAR = 0xE787
 
+JALALI, GREGORIAN = QCalendar(QCalendar.System.Jalali), QCalendar(QCalendar.System.Gregorian)
+FA, EN = QLocale(QLocale.Persian), QLocale(QLocale.English)
+FA.setNumberOptions(QLocale.OmitGroupSeparator)
+# Qt computes Jalali leap years by a formula; in these years it agrees with the astronomical calendar
+JALALI_YEARS = (1277, 1435)
+DATE_MODES = (("شمسی به میلادی", JALALI, FA, JALALI_YEARS), ("میلادی به شمسی", GREGORIAN, EN, (1898, 2057)))
+ZODIAC = ("حمل", "ثور", "جوزا", "سرطان", "اسد", "سنبله", "میزان", "عقرب", "قوس", "جدی", "دلو", "حوت")
+
+
+def date_distance(date, today, cal):
+    """Years, months and days between two dates, counted in the calendar the date was given in."""
+    days = date.daysTo(today)
+    if not days:
+        return "امروز"
+    first, last = sorted((date, today))
+    a, b = cal.partsFromDate(first), cal.partsFromDate(last)
+    months = (b.year - a.year) * 12 + b.month - a.month - (b.day < a.day)
+    rest = first.addMonths(months, cal).daysTo(last)
+    parts = [(months // 12, "سال"), (months % 12, "ماه"), (rest, "روز")]
+    text = " و ".join(f"{FA.toString(n)} {unit}" for n, unit in parts if n)
+    total = f" ({FA.toString(abs(days))} روز)" if months else ""
+    return f"{text} {'گذشته' if days > 0 else 'مانده'}{total}"
 
 
 class SettingsWindow(QWidget):
@@ -82,8 +106,8 @@ class SettingsWindow(QWidget):
 
         self.pages = [(G_HOME, "خانه", self.page_home), (G_MIC, "تایپ صوتی", self.page_dictation),
                       (G_GLOBE, "ترجمه", self.page_translate), (G_KEYBOARD, "چیدمان کیبورد", self.page_keyboard),
-                      (G_SNIPPET, "متن‌های آماده", self.page_snippets), (G_SHORTCUT, "میانبرها", self.page_hotkeys),
-                      (G_SETTINGS, "عمومی", self.page_general)]
+                      (G_SNIPPET, "متن‌های آماده", self.page_snippets), (G_CALENDAR, "تبدیل تاریخ", self.page_dates),
+                      (G_SHORTCUT, "میانبرها", self.page_hotkeys), (G_SETTINGS, "عمومی", self.page_general)]
         for glyph, title, build in self.pages:
             QListWidgetItem(title, self.nav)
             page = QWidget(objectName="page")
@@ -473,6 +497,94 @@ class SettingsWindow(QWidget):
                     snippets[key.text().strip()] = body.toPlainText()
         self.app.set_cfg(snippets=snippets)
 
+    def page_dates(self, v):
+        today = QPushButton("امروز")
+        today.clicked.connect(lambda: self.set_date(QDate.currentDate()))
+        cv = self.card(v, "تاریخ", today)
+        self.date_mode, self.date_month = QComboBox(), QComboBox()
+        self.date_mode.addItems([mode[0] for mode in DATE_MODES])
+        self.date_mode.activated.connect(lambda _: self.set_date(self.date))  # same day, other calendar
+        self.date_day, self.date_year = QSpinBox(minimum=1, maximum=31), QSpinBox()
+        self.date_month.currentIndexChanged.connect(self.refresh_date)
+        self.date_day.valueChanged.connect(self.refresh_date)
+        self.date_year.valueChanged.connect(self.refresh_date)
+        h = QHBoxLayout()
+        h.setSpacing(12)
+        for title, widget, stretch in (("نوع تبدیل", self.date_mode, 3), ("روز", self.date_day, 1),
+                                       ("ماه", self.date_month, 3), ("سال", self.date_year, 1)):
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            col.addWidget(self.hint(title))
+            col.addWidget(widget)
+            h.addLayout(col, stretch)
+        cv.addLayout(h)
+        self.date_error = QLabel(objectName="error")
+        cv.addWidget(self.date_error)
+
+        cv = self.card(v, "نتیجه")
+        self.date_result = cv.parentWidget()
+        color = self.palette().color(QPalette.WindowText)
+        self.date_labels = {}
+        for key, title in (("fa", "تاریخ شمسی"), ("en", "تاریخ میلادی")):
+            copy = QToolButton()
+            copy.setIcon(glyph_icon(G_COPY, color))
+            copy.setToolTip("کپی")
+            copy.setAutoRaise(True)
+            copy.clicked.connect(lambda _=False, k=key: copy_text(self.date_labels[k].text()))
+            h = QHBoxLayout()
+            h.setSpacing(16)
+            h.addWidget(QLabel(title), 1)
+            for name in (key + "_long", key):
+                self.date_labels[name] = QLabel(textInteractionFlags=Qt.TextSelectableByMouse)
+                h.addWidget(self.date_labels[name])
+            h.addWidget(copy)
+            cv.addLayout(h)
+        for key, title in (("distance", "فاصله تا امروز (سن)"), ("zodiac", "برج فلکی"), ("leap", "سال کبیسه")):
+            self.date_labels[key] = self.row(cv, title, QLabel())
+
+    def set_date(self, date):
+        """Fill the boxes with `date`, in the calendar that is being converted from."""
+        _, cal, locale, years = DATE_MODES[self.date_mode.currentIndex()]
+        parts = cal.partsFromDate(date)
+        boxes = (self.date_day, self.date_month, self.date_year)
+        for box in boxes:
+            box.blockSignals(True)
+        self.date_month.clear()
+        self.date_month.addItems([f"{FA.toString(m)} - {cal.monthName(locale, m)}" for m in range(1, 13)])
+        self.date_month.setCurrentIndex(parts.month - 1)
+        self.date_year.setRange(*years)
+        self.date_year.setValue(parts.year)
+        self.date_day.setValue(parts.day)
+        for box in boxes:
+            box.blockSignals(False)
+        self.refresh_date()
+
+    def refresh_date(self, *_):
+        _, cal, _, _ = DATE_MODES[self.date_mode.currentIndex()]
+        year = self.date_year.value()
+        date = cal.dateFromParts(year, self.date_month.currentIndex() + 1, self.date_day.value())
+        error = ""
+        if not date.isValid():
+            error = "این ماه چنین روزی ندارد."
+        elif not JALALI_YEARS[0] <= JALALI.partsFromDate(date).year <= JALALI_YEARS[1]:
+            error = "فقط سال‌های {} تا {} شمسی تبدیل می‌شوند.".format(*map(FA.toString, JALALI_YEARS))
+        self.date_error.setText(error)
+        self.date_error.setVisible(bool(error))
+        self.date_result.setVisible(not error)
+        if error:
+            return
+        self.date = date
+        for key, text in {
+            "fa_long": JALALI.dateTimeToString("dddd d MMMM yyyy", QDateTime(), date, QTime(), FA),
+            "fa": date.toString("yyyy/MM/dd", JALALI),
+            "en_long": EN.toString(date, "dddd, MMMM d, yyyy"),
+            "en": date.toString("yyyy-MM-dd"),
+            "distance": date_distance(date, QDate.currentDate(), cal),
+            "zodiac": ZODIAC[JALALI.partsFromDate(date).month - 1],
+            "leap": f"سال {FA.toString(year)} کبیسه {'است' if cal.isLeapYear(year) else 'نیست'}",
+        }.items():
+            self.date_labels[key].setText(text)
+
     def page_hotkeys(self, v):
         v.addWidget(self.hint("روی هر کادر کلیک کنید و کلیدها را بزنید. دکمه × (یا Backspace در کادر) کار را بدون "
                               "میانبر می‌کند و دکمه کناری پیش‌فرض را برمی‌گرداند. Esc انصراف می‌دهد. لغو ضبط "
@@ -612,6 +724,11 @@ class SettingsWindow(QWidget):
         check.clicked.connect(run_check)
         self.row(cv, f"نسخه {APP_VERSION}", check)
         cv.addWidget(self.update_label)
+
+    def showEvent(self, e):
+        if not e.spontaneous():  # opened, not restored from the taskbar
+            self.set_date(QDate.currentDate())
+        super().showEvent(e)
 
     def closeEvent(self, e):
         e.ignore()

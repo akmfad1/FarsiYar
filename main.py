@@ -63,6 +63,7 @@ class App(QObject):
             "convert_line": threaded(lambda: self.layout.convert(whole_line=True)),
             "convert_selection": threaded(self.layout.convert_selection),
             "fix_line": threaded(self.layout.fix_line),
+            "dates": lambda: self.open_settings("تبدیل تاریخ"),
             "toggle_hotkeys": self.toggle_paused,
         }
         self.tray = Tray(self)
@@ -203,6 +204,7 @@ class Tray(QSystemTrayIcon):
         self.rec_action = self._add("شروع ضبط", app.actions["dictate"])
         self._add("پنجره ترجمه", app.translator.open_window)
         self._add("خواندن متن از صفحه (OCR)", app.translator.start_ocr)
+        self._add("تبدیل تاریخ", app.actions["dates"])
         self.recent = self.menu.addMenu("متن‌های اخیر")
         self.menu.addSeparator()
         self.checks = {}
