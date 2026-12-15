@@ -187,7 +187,7 @@ class TranslationPopup(QWidget):
         width = WIDTH - 32 - 32 - 12
         self.scroll.setFixedHeight(min(max(self.result.heightForWidth(width), 24) + 6, 320))
         self.adjustSize()
-        self._clamp(self.pos().x(), self.pos().y(), cursor_screen_geo())
+        self._clamp(self.pos().x(), self.pos().y(), self.screen().availableGeometry())
 
     def _place(self, center):
         self.adjustSize()
@@ -210,6 +210,11 @@ class TranslationPopup(QWidget):
     def _replace(self):
         self.hide()
         self.t.replace(self.hwnd, self.result.text())
+
+    def mousePressEvent(self, e):
+        # drag by any empty part; buttons and selectable text keep their own clicks
+        if e.button() == Qt.LeftButton:
+            self.windowHandle().startSystemMove()
 
     def event(self, e):
         # close when the user clicks somewhere else
