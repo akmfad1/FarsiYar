@@ -59,7 +59,7 @@ FA, EN = QLocale(QLocale.Persian), QLocale(QLocale.English)
 FA.setNumberOptions(QLocale.OmitGroupSeparator)
 # Qt computes Jalali leap years by a formula; in these years it agrees with the astronomical calendar
 JALALI_YEARS = (1277, 1435)
-DATE_MODES = (("شمسی به میلادی", JALALI, FA, JALALI_YEARS), ("میلادی به شمسی", GREGORIAN, EN, (1898, 2057)))
+DATE_MODES = (("شمسی به میلادی", JALALI, FA), ("میلادی به شمسی", GREGORIAN, EN))
 ZODIAC = ("حمل", "ثور", "جوزا", "سرطان", "اسد", "سنبله", "میزان", "عقرب", "قوس", "جدی", "دلو", "حوت")
 
 
@@ -501,12 +501,13 @@ class SettingsWindow(QWidget):
         today = QPushButton("امروز")
         today.clicked.connect(lambda: self.set_date(QDate.currentDate()))
         cv = self.card(v, "تاریخ", today)
-        self.date_mode, self.date_month = QComboBox(), QComboBox()
+        self.date_mode, self.date_day, self.date_month = QComboBox(), QComboBox(), QComboBox()
         self.date_mode.addItems([mode[0] for mode in DATE_MODES])
         self.date_mode.activated.connect(lambda _: self.set_date(self.date))  # same day, other calendar
-        self.date_day, self.date_year = QSpinBox(minimum=1, maximum=31), QSpinBox()
+        self.date_day.addItems([FA.toString(d) for d in range(1, 32)])
+        self.date_year = QSpinBox(minimum=1, maximum=9999, buttonSymbols=QSpinBox.NoButtons)  # typed
+        self.date_day.currentIndexChanged.connect(self.refresh_date)
         self.date_month.currentIndexChanged.connect(self.refresh_date)
-        self.date_day.valueChanged.connect(self.refresh_date)
         self.date_year.valueChanged.connect(self.refresh_date)
         h = QHBoxLayout()
         h.setSpacing(12)
@@ -544,7 +545,7 @@ class SettingsWindow(QWidget):
 
     def set_date(self, date):
         """Fill the boxes with `date`, in the calendar that is being converted from."""
-        _, cal, locale, years = DATE_MODES[self.date_mode.currentIndex()]
+        _, cal, locale = DATE_MODES[self.date_mode.currentIndex()]
         parts = cal.partsFromDate(date)
         boxes = (self.date_day, self.date_month, self.date_year)
         for box in boxes:
@@ -552,22 +553,21 @@ class SettingsWindow(QWidget):
         self.date_month.clear()
         self.date_month.addItems([f"{FA.toString(m)} - {cal.monthName(locale, m)}" for m in range(1, 13)])
         self.date_month.setCurrentIndex(parts.month - 1)
-        self.date_year.setRange(*years)
         self.date_year.setValue(parts.year)
-        self.date_day.setValue(parts.day)
+        self.date_day.setCurrentIndex(parts.day - 1)
         for box in boxes:
             box.blockSignals(False)
         self.refresh_date()
 
     def refresh_date(self, *_):
-        _, cal, _, _ = DATE_MODES[self.date_mode.currentIndex()]
+        _, cal, _ = DATE_MODES[self.date_mode.currentIndex()]
         year = self.date_year.value()
-        date = cal.dateFromParts(year, self.date_month.currentIndex() + 1, self.date_day.value())
+        date = cal.dateFromParts(year, self.date_month.currentIndex() + 1, self.date_day.currentIndex() + 1)
         error = ""
         if not date.isValid():
             error = "این ماه چنین روزی ندارد."
         elif not JALALI_YEARS[0] <= JALALI.partsFromDate(date).year <= JALALI_YEARS[1]:
-            error = "فقط سال‌های {} تا {} شمسی تبدیل می‌شوند.".format(*map(FA.toString, JALALI_YEARS))
+            error = "فقط سال‌های ۱۲۷۷ تا ۱۴۳۵ شمسی (۱۸۹۸ تا ۲۰۵۷ میلادی) تبدیل می‌شوند."
         self.date_error.setText(error)
         self.date_error.setVisible(bool(error))
         self.date_result.setVisible(not error)
