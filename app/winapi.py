@@ -19,7 +19,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 VK_BACK, VK_SHIFT, VK_CONTROL, VK_MENU, VK_CAPITAL = 0x08, 0x10, 0x11, 0x12, 0x14
 VK_C, VK_V, VK_LWIN, VK_RWIN = 0x43, 0x56, 0x5B, 0x5C
 VK_HOME, VK_MASK = 0x24, 0xE8  # 0xE8: unassigned
-KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0002, 0x0004
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0001, 0x0002, 0x0004
 WM_INPUTLANGCHANGEREQUEST = 0x0050
 MODIFIER_VKS = {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, *range(0xA0, 0xA6)}
 STARTUP_LNK = Path(os.environ["APPDATA"]) / rf"Microsoft\Windows\Start Menu\Programs\Startup\{APP_NAME}.lnk"
@@ -92,8 +92,9 @@ def _tap_each(keys, pause=0.015):
 
 
 def select_to_line_start():
-    """Shift+Home."""
-    _send([_key(VK_SHIFT), _key(VK_HOME), _key(VK_HOME, flags=KEYEVENTF_KEYUP),
+    """Shift+Home. Without the extended flag Home is numpad 7, which drops the Shift while Num Lock is on."""
+    _send([_key(VK_SHIFT), _key(VK_HOME, flags=KEYEVENTF_EXTENDEDKEY),
+           _key(VK_HOME, flags=KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
            _key(VK_SHIFT, flags=KEYEVENTF_KEYUP)])
 
 

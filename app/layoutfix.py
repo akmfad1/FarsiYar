@@ -169,7 +169,8 @@ class LayoutFixer:
     # ---------- conversions (worker threads) ----------
 
     def convert(self, whole_line=False, auto=False, expect=None):
-        """Retype the last word (or line) with the other layout; again to undo."""
+        """Retype the last word (or line) with the other layout; again to undo. Nothing typed since the caret
+        moved (pasted or older text): take it from the screen."""
         if not auto:
             wait_modifiers_released()
         a, b = self.app.layout_pair()
@@ -178,16 +179,19 @@ class LayoutFixer:
                 return  # typing went on before the automatic conversion could run
             word, tail = self._last_word(self.keys)
             segment = self.keys[:len(self.keys) - len(tail)] if whole_line else word
-            if not segment:
-                return
-            before = self.render(segment + tail)
-            undo = None if auto else self.auto_forms
-            for k in segment:
-                k[2] = b if k[2] == a else a
-            after = self.render(segment) + self.render(tail)
-            target = segment[-1][2]
-            self.auto_forms = ((normalize(self.render(segment, b if target == a else a)),
-                                normalize(self.render(segment))) if auto else None)
+            if segment:
+                before = self.render(segment + tail)
+                undo = None if auto else self.auto_forms
+                for k in segment:
+                    k[2] = b if k[2] == a else a
+                after = self.render(segment) + self.render(tail)
+                target = segment[-1][2]
+                self.auto_forms = ((normalize(self.render(segment, b if target == a else a)),
+                                    normalize(self.render(segment))) if auto else None)
+        if not segment:
+            if not auto:
+                self._convert_on_screen(whole_line)
+            return
         send_backspaces(len(before))
         send_text(after)
         if self.cfg["switch_layout"]:
@@ -195,14 +199,35 @@ class LayoutFixer:
         if undo:  # the user undid an automatic conversion: never convert this word again
             self.app.set_cfg(autoswitch_ignore=self.cfg["autoswitch_ignore"] + list(undo))
 
+    def _convert_on_screen(self, whole_line):
+        if process_name(foreground()[2]) in self.cfg["excluded_apps"]:
+            return
+        text = self._copy_line()
+        # words end at spaces only: a letter typed with the wrong layout may be punctuation (";" is "ک")
+        start = 0 if whole_line else re.search(r"\S*\s*$", text).start()
+        if text[start:].strip():
+            with self.lock:
+                self.fixed = None  # the line is no longer as fix_line left it
+            self._paste_converted(text[start:], text[:start], keep_clipboard=True)
+
+    @staticmethod
+    def _copy_line():
+        """Select and copy the line up to the caret, "" if there is none."""
+        select_to_line_start()
+        text = copy_selection()
+        return "" if "\n" in text.strip("\r\n") else text
+
     def convert_selection(self):
         text = copy_selection()
-        if not text:
-            return
+        if text:
+            self._paste_converted(text)
+
+    def _paste_converted(self, text, prefix="", keep_clipboard=False):
+        """Paste `prefix` + `text` converted to the other layout over the selection."""
         a, b = self.app.layout_pair()
         src = source_layout(text, a, b)
         dst = b if src == a else a
-        paste_text(convert_text(text, src, dst))
+        paste_text(prefix + convert_text(text, src, dst), keep_clipboard)
         if self.cfg["switch_layout"]:
             switch_layout(dst)
 
@@ -262,9 +287,8 @@ class LayoutFixer:
         if keys:
             before = self.render(keys)
         else:  # the caret moved since the line was typed: take it from the screen
-            select_to_line_start()
-            before = copy_selection()
-            if not before or "\n" in before.strip("\r\n"):
+            before = self._copy_line()
+            if not before:
                 return
         after, layout = self.fix_layout(before)
         cfg = self.cfg
