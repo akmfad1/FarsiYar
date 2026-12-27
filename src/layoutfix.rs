@@ -1,14 +1,14 @@
 //! Retype text typed with the wrong keyboard layout (like Mahou), by hand or automatically, and
 //! replace the abbreviations of ready texts.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 use crate::config::Store;
-use crate::hotkeys::{Combo, Mouse};
+use crate::hotkeys::{Combo, KeyEvent, Mouse};
 use crate::win::*;
 
 const SPACE: u16 = 0x20;
@@ -225,9 +225,30 @@ struct State {
     auto_forms: Option<[String; 2]>,
     /// (before, after) of the last line fix, for undo
     fixed: Option<(String, String)>,
+    /// The user's keys while text is retyped; they are sent afterwards, so that they do not mix with it
+    held: Option<VecDeque<KeyEvent>>,
+}
+
+/// What a space starts, once it has reached the app.
+enum Retype {
+    /// Replace the abbreviation (its length with the space) with its text
+    Snippet(usize, String),
+    /// Convert the last word, decided when this many keys were typed
+    Word(usize),
 }
 
 impl State {
+    /// Hold the key back? A key-up may pass while nothing waits: its key went down before.
+    fn hold(&mut self, key: KeyEvent) -> bool {
+        match &mut self.held {
+            Some(held) if key.down || !held.is_empty() => {
+                held.push_back(key);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn reset(&mut self) {
         self.keys.clear();
         self.auto_forms = None;
@@ -273,12 +294,26 @@ impl LayoutFixer {
         }
     }
 
-    /// `own` are the registered hotkeys: they must not clear the word they convert (e.g. Insert).
-    pub fn on_key(self: &Arc<Self>, vk: u16, down: bool, own: &[Combo]) {
+    /// Returns whether to hold the key back. `own` are the registered hotkeys: they must not clear the
+    /// word they convert (e.g. Insert).
+    pub fn on_key(self: &Arc<Self>, key: KeyEvent, own: &Arc<Mutex<Vec<Combo>>>) -> bool {
+        if self.state.lock().unwrap().hold(key) {
+            return true;
+        }
+        if let Some(retype) = self.record(key, &own.lock().unwrap()) {
+            self.state.lock().unwrap().held = Some(VecDeque::new());
+            let (this, own) = (self.clone(), own.clone());
+            thread::spawn(move || this.retype(retype, &own));
+        }
+        false
+    }
+
+    /// Add the key to the typed text; a space may complete something to retype.
+    fn record(&self, KeyEvent { vk, down, .. }: KeyEvent, own: &[Combo]) -> Option<Retype> {
         let modifier = matches!(vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5);
         let mods = held_mods();
         if !down || modifier || own.contains(&(mods.0, vk)) {
-            return;
+            return None;
         }
         let fg = foreground();
         let cfg = self.store.get();
@@ -290,13 +325,14 @@ impl LayoutFixer {
                 && cfg.excluded_apps.contains(&process_name(fg.process));
         }
         if state.excluded {
-            return;
+            return None;
         }
         // Enter, Tab, Esc and the keys that move the caret; and shortcuts, which are not text
         if matches!(vk, 0x0D | 0x09 | 0x1B | 0x21..=0x28 | 0x2D | 0x2E)
             || mods.0 & !MOD_SHIFT.0 != 0
         {
-            return state.reset();
+            state.reset();
+            return None;
         }
         if vk == VK_BACK.0 {
             state.keys.pop();
@@ -307,33 +343,29 @@ impl LayoutFixer {
                 layout: thread_layout(fg.thread),
             };
             if Layout::of(key.layout).typed(vk, key.shift).is_none() {
-                return state.reset();
+                state.reset();
+                return None;
             }
             state.keys.push(key);
             if state.keys.len() > MAX_KEYS {
                 state.keys.remove(0);
             }
         } else {
-            return; // Pause, F keys…: leave the buffer as it is
+            return None; // Pause, F keys…: leave the buffer as it is
         }
         state.auto_forms = None;
         state.fixed = None;
         if vk != SPACE {
-            return;
+            return None;
         }
         let pair = layout_pair(&cfg.layouts);
-        // both run after the space has reached the app
         if cfg.snippets_on
             && let Some((len, text)) = snippet(&state.keys, pair, &cfg.snippets)
         {
-            let text = text.to_string();
             state.reset();
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(30));
-                send_backspaces(len + 1);
-                paste(&text, true);
-            });
-        } else if cfg.autoswitch
+            return Some(Retype::Snippet(len + 1, text.into()));
+        }
+        if cfg.autoswitch
             && let Some(words) = self.words.get()
             && typed_wrong(
                 &state.keys,
@@ -343,11 +375,40 @@ impl LayoutFixer {
                 &cfg.autoswitch_ignore,
             )
         {
-            let (this, len) = (self.clone(), state.keys.len());
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(30));
-                this.convert_typed(false, Some(len));
-            });
+            return Some(Retype::Word(state.keys.len()));
+        }
+        None
+    }
+
+    /// Retype, then send the keys held back meanwhile; they may complete the next thing to retype.
+    fn retype(&self, first: Retype, own: &Mutex<Vec<Combo>>) {
+        let mut next = Some(first);
+        loop {
+            if let Some(retype) = next.take() {
+                thread::sleep(Duration::from_millis(30)); // the space reaches the app first
+                match retype {
+                    Retype::Snippet(len, text) => {
+                        send_backspaces(len);
+                        paste(&text, true);
+                    }
+                    Retype::Word(len) => _ = self.convert_typed(false, Some(len)),
+                }
+            }
+            let key = {
+                let mut state = self.state.lock().unwrap();
+                let key = state.held.as_ref().and_then(|held| held.front().copied());
+                if key.is_none() {
+                    state.held = None;
+                }
+                key
+            };
+            let Some(key) = key else { return };
+            next = self.record(key, &own.lock().unwrap());
+            send_key(key);
+            // only now: until it is sent, its key-up must wait too
+            if let Some(held) = &mut self.state.lock().unwrap().held {
+                held.pop_front();
+            }
         }
     }
 
@@ -439,6 +500,13 @@ impl LayoutFixer {
     fn switch(&self, layout: isize) {
         if self.store.get().switch_layout {
             switch_layout(layout);
+            // the app switches when it gets to it; the keys sent next are for the new layout
+            let start = Instant::now();
+            while thread_layout(foreground().thread) != layout
+                && start.elapsed() < Duration::from_millis(300)
+            {
+                thread::sleep(Duration::from_millis(5));
+            }
         }
     }
 
@@ -605,6 +673,25 @@ mod tests {
             assert!(!wrong(word, en, &[]), "{word}");
         }
         assert!(!wrong("sghl ", en, &["سلام".into()]));
+    }
+
+    #[test]
+    fn keys_wait_while_text_is_retyped() {
+        let key = |vk, down| KeyEvent {
+            vk,
+            scan: 0,
+            extended: false,
+            down,
+        };
+        let mut state = State::default();
+        assert!(!state.hold(key(0x41, true)));
+        state.held = Some(VecDeque::new());
+        assert!(!state.hold(key(SPACE, false))); // it went down before
+        assert!(state.hold(key(0x41, true)));
+        // Shift went down before, but it belongs to the waiting letter
+        assert!(state.hold(key(0xA0, false)));
+        assert!(state.hold(key(0x41, false)));
+        assert_eq!(state.held.unwrap().len(), 3);
     }
 
     #[test]

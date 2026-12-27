@@ -134,10 +134,20 @@ pub enum Mouse {
     LeftUp,
 }
 
+/// A key as the hook sees it, with all it takes to send it again.
+#[derive(Clone, Copy)]
+pub struct KeyEvent {
+    pub vk: u16,
+    pub scan: u16,
+    pub extended: bool,
+    pub down: bool,
+}
+
 /// Called on the hook thread: `key` and `mouse` must return fast, `hotkey` too.
 pub struct Handlers {
     pub hotkey: Box<dyn Fn(&str)>,
-    pub key: Box<dyn Fn(u16, bool)>,
+    /// Returns whether to hold the key back from the apps
+    pub key: Box<dyn Fn(KeyEvent) -> bool>,
     pub mouse: Box<dyn Fn(Mouse, i32, i32)>,
 }
 
@@ -232,8 +242,15 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
     if code >= 0 {
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         if !k.flags.contains(LLKHF_INJECTED) {
-            let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            HANDLERS.with_borrow(|h| (h.as_ref().unwrap().key)(k.vkCode as u16, down));
+            let key = KeyEvent {
+                vk: k.vkCode as u16,
+                scan: k.scanCode as u16,
+                extended: k.flags.contains(LLKHF_EXTENDED),
+                down: matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN),
+            };
+            if HANDLERS.with_borrow(|h| (h.as_ref().unwrap().key)(key)) {
+                return LRESULT(1);
+            }
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -289,7 +306,7 @@ mod tests {
             send.send(registered).unwrap();
             Handlers {
                 hotkey: Box::new(|_| ()),
-                key: Box::new(|_, _| ()),
+                key: Box::new(|_| false),
                 mouse: Box::new(|_, _, _| ()),
             }
         });

@@ -28,6 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, Interface, PWSTR};
 
+use crate::hotkeys::KeyEvent;
+
 const NO_FLAGS: KEYBD_EVENT_FLAGS = KEYBD_EVENT_FLAGS(0);
 const VK_MASK: VIRTUAL_KEY = VIRTUAL_KEY(0xE8); // unassigned
 
@@ -129,6 +131,21 @@ fn chord(modifier: VIRTUAL_KEY, vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) {
 fn tap(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) {
     send(&[key(vk, scan, flags), key(vk, scan, flags | KEYEVENTF_KEYUP)]);
     sleep(Duration::from_millis(15));
+}
+
+/// Send a key that the hook held back.
+pub fn send_key(k: KeyEvent) {
+    let mut flags = NO_FLAGS;
+    if k.extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    if !k.down {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    send(&[key(VIRTUAL_KEY(k.vk), k.scan, flags)]);
+    if k.down {
+        sleep(Duration::from_millis(15)); // as in `tap`
+    }
 }
 
 /// Without the extended flag Home is numpad 7, which drops the Shift while Num Lock is on.

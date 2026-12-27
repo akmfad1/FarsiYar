@@ -1201,38 +1201,37 @@ impl Render for MainWindow {
             let groups = cards.into_iter().map(Card::group);
             pages.push(SettingPage::new(*title).resettable(false).groups(groups));
         }
+        let found = !links.is_empty();
         v_flex()
             .size_full()
             .text_sm()
             .text_color(cx.theme().foreground)
             .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.stop_editing(cx)))
-            .child(
-                TitleBar::new().child(
-                    h_flex()
-                        .flex_1()
-                        .flex_row_dir(cx)
-                        .justify_between()
-                        .child("فارسی‌یار")
-                        .child(
-                            Input::new(&self.search)
-                                .small()
-                                .w(px(320.))
-                                .prefix(IconName::Search)
-                                .cleanable(true),
-                        )
-                        .child(div()),
-                ),
-            )
+            .child(TitleBar::new().child(h_flex().flex_1().flex_row_dir(cx).child("فارسی‌یار")))
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
                     .flex_row_dir(cx)
+                    .child(
+                        Sidebar::new("pages")
+                            .w(px(210.))
+                            .border_0()
+                            .collapsible(false)
+                            .header(
+                                Input::new(&self.search)
+                                    .small()
+                                    .prefix(IconName::Search)
+                                    .cleanable(true),
+                            )
+                            .child(SidebarMenu::new().children(links)),
+                    )
                     .map(|this| {
-                        if links.is_empty() {
+                        if !found {
                             let none = "تنظیمی با این نام پیدا نشد.";
-                            return this.items_center().justify_center().child(none);
+                            let middle = h_flex().flex_1().h_full().justify_center();
+                            return this.child(middle.child(none));
                         }
                         // the kit always puts its own sidebar on the left, so that one gets no room
                         let settings = Settings::new("settings")
@@ -1242,20 +1241,10 @@ impl Render for MainWindow {
                             .sidebar_size_range(px(0.)..px(0.))
                             .with_group_variant(GroupBoxVariant::Fill)
                             .pages(pages);
-                        let menu = SidebarMenu::new().children(links);
-                        this.child(
-                            Sidebar::new("pages")
-                                .w(px(210.))
-                                .border_0()
-                                .collapsible(false)
-                                .child(menu),
-                        )
-                        .child(
-                            div().flex_1().min_w_0().overflow_hidden().child(
-                                // hides the line of that sidebar too
-                                div().size_full().ml(px(-1.)).child(settings),
-                            ),
-                        )
+                        this.child(div().flex_1().min_w_0().overflow_hidden().child(
+                            // hides the line of that sidebar too
+                            div().size_full().ml(px(-1.)).child(settings),
+                        ))
                     }),
             )
             .child(

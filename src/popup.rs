@@ -8,8 +8,8 @@ use gpui_kit::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmSetWindowAttribute,
+    DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_NCRENDERING_POLICY,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -84,6 +84,16 @@ pub fn open<V: Render>(
                 ] {
                     _ = DwmSetWindowAttribute(hwnd, name, &raw const value as _, 4);
                 }
+            }
+            if kind == Kind::Seen {
+                // no shadow and corners of a window around the shape drawn in it
+                let policy = DWMNCRP_DISABLED.0;
+                _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_NCRENDERING_POLICY,
+                    &raw const policy as _,
+                    4,
+                );
             }
             // first to the monitor, which may have another scale and resize the window
             move_to(hwnd, place, SWP_NOSIZE);

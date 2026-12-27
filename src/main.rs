@@ -462,16 +462,17 @@ fn start(cx: &mut App) -> Result<()> {
                 }
             })
         },
-        key: Box::new(move |vk, down| {
-            if down {
+        key: Box::new(move |key| {
+            if key.down {
                 selbar::on_key();
                 tray::close_quiet_menu(None);
             }
             if editing.load(Relaxed) {
                 let mods = win::held_mods().0;
-                on_ui(move |cx| settings::hotkey_key(cx, (mods, vk), down));
+                on_ui(move |cx| settings::hotkey_key(cx, (mods, key.vk), key.down));
+                false
             } else {
-                layout.on_key(vk, down, &own.lock().unwrap());
+                layout.on_key(key, &own)
             }
         }),
     });

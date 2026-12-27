@@ -61,7 +61,7 @@ impl Level {
 
 fn loudness(samples: &[i16]) -> f32 {
     let squares: f32 = samples.iter().map(|&s| (s as f32).powi(2)).sum();
-    ((squares / samples.len().max(1) as f32).sqrt() / 6000.).min(1.)
+    (squares / samples.len().max(1) as f32).sqrt() / 32768.
 }
 
 pub struct Recorder {
@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn loudness_is_between_silence_and_one() {
         assert_eq!(loudness(&[]), 0.);
-        assert_eq!(loudness(&[3000, -3000]), 0.5);
+        assert_eq!(loudness(&[0x4000, -0x4000]), 0.5);
         assert_eq!(loudness(&[i16::MIN; 4]), 1.);
     }
 }

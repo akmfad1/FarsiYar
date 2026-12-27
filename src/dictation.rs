@@ -195,9 +195,40 @@ fn state_changed(cx: &mut App) {
 }
 
 /// The pill at the bottom of the screen while recording or transcribing.
-struct Indicator;
+struct Indicator {
+    wave: Wave,
+}
 
-const PILL: Size<Pixels> = size(px(270.), px(46.));
+/// How loud the last moments were, 0 to 1, the newest first. Relative to the loudest of them, since
+/// speech is 20 dB quieter with some microphones.
+struct Wave {
+    bars: [f32; 12],
+    loudest: f32,
+}
+
+impl Wave {
+    /// The loudest sound is never taken to be quieter (dB), so that noise alone stays low.
+    const QUIET: f32 = -45.;
+    /// The dB between the lowest and the highest bar
+    const RANGE: f32 = 28.;
+
+    fn new() -> Self {
+        Wave {
+            bars: [0.; 12],
+            loudest: Self::QUIET,
+        }
+    }
+
+    fn push(&mut self, level: f32) {
+        let db = 20. * level.max(1e-5).log10();
+        // falls 3 dB in a second: one loud sound does not flatten the speech after it for long
+        self.loudest = (self.loudest - 0.15).max(db).max(Self::QUIET);
+        self.bars.rotate_right(1);
+        self.bars[0] = (1. + (db - self.loudest) / Self::RANGE).max(0.);
+    }
+}
+
+const PILL: Size<Pixels> = size(px(300.), px(46.));
 
 fn show_indicator(cx: &mut App) {
     cx.global_mut::<FarsiYar>().indicator = true;
@@ -209,15 +240,19 @@ fn show_indicator(cx: &mut App) {
         width,
         height,
     );
-    let window = popup::open(cx, place, Kind::Seen, |_, cx| cx.new(|_| Indicator));
+    let indicator = cx.new(|_| Indicator { wave: Wave::new() });
+    let view = indicator.clone();
+    let window = popup::open(cx, place, Kind::Seen, |_, _| view);
     cx.spawn(async move |cx| {
         let window = window.await;
         loop {
             cx.background_executor()
-                .timer(Duration::from_millis(60))
+                .timer(Duration::from_millis(50)) // a chunk of the recorder
                 .await;
             let shown = cx.update(|cx| {
-                let state = cx.global::<FarsiYar>().services.dictation.state();
+                let dictation = &cx.global::<FarsiYar>().services.dictation;
+                let (state, level) = (dictation.state(), dictation.level.get());
+                indicator.update(cx, |indicator, _| indicator.wave.push(level));
                 let shown = matches!(state, State::Recording | State::Busy);
                 if let Ok(window) = &window {
                     _ = window.update(cx, |_, window, _| {
@@ -244,7 +279,6 @@ impl Render for Indicator {
         let dictation = &cx.global::<FarsiYar>().services.dictation;
         let recording = dictation.state() == State::Recording;
         let time = dictation.since().elapsed();
-        let level = (dictation.level.get() * 2.2).min(1.);
         let pulse = 0.55 + 0.45 * ((time.as_secs_f32() * 1.6) % 2. - 1.).abs();
         let color = if recording { 0xE5484D } else { 0xF5A524 };
         let row = div()
@@ -269,17 +303,46 @@ impl Render for Indicator {
         }
         let seconds = time.as_secs();
         let clock = persian_digits(format!("{}:{:02}", seconds / 60, seconds % 60));
-        let bars = [0.5, 0.8, 1.0, 0.8, 0.5].map(|part: f32| {
+        let bars = self.wave.bars.map(|level| {
             div()
-                .w(px(4.))
-                .h(px((24. * level * part).max(4.)))
-                .rounded(px(2.))
+                .w(px(3.))
+                .h(px(3. + 21. * level))
+                .rounded(px(1.5))
                 .bg(white().opacity(0.8))
         });
         row.child(clock)
             .child("·")
             .child(paragraph("Esc برای لغو", cx).text_color(white()))
             .child(div().flex_1())
-            .child(div().flex().items_center().gap(px(4.)).children(bars))
+            .child(div().flex().items_center().gap(px(3.)).children(bars))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Wave;
+
+    /// The highest and the newest bar after these loudnesses in dB.
+    fn wave(sounds: &[f32]) -> (f32, f32) {
+        let mut wave = Wave::new();
+        for db in sounds {
+            wave.push(10f32.powf(db / 20.));
+        }
+        (wave.bars.into_iter().fold(0., f32::max), wave.bars[0])
+    }
+
+    #[test]
+    fn the_bars_follow_quiet_and_loud_microphones() {
+        for speech in [-45., -15.] {
+            let (high, low) = wave(&[speech, speech - 14.]);
+            assert!(
+                high > 0.99 && (0.4..0.6).contains(&low),
+                "{speech}: {high} {low}"
+            );
+        }
+        assert_eq!(wave(&[-100., -100.]), (0., 0.)); // silence
+        // a beep, then quiet speech for five seconds
+        let speech = [[-10.].as_slice(), &[-40.; 100]].concat();
+        assert!(wave(&speech).1 > 0.4);
     }
 }
