@@ -89,7 +89,7 @@ cargo run
 نسخه آزمایشی (debug) تنظیماتش را در `target\debug` نگه می‌دارد و کنار نسخه نصب‌شده اجرا می‌شود. پیام‌ها و خطاها در
 همان کنسول دیده می‌شوند. آزمون‌ها با `cargo test` اجرا می‌شوند.
 
-ساختن نسخه آماده: `build.bat` را اجرا کنید. خروجی `dist\FarsiYar.zip` است. شماره نسخه در `Cargo.toml` است و هر
+ساختن نسخه آماده: `build.bat` را اجرا کنید (برای فهرست مجوزها Python هم می‌خواهد). خروجی `dist\FarsiYar.zip` است. شماره نسخه در `Cargo.toml` است و هر
 انتشار برچسب `v<شماره>` می‌گیرد.
 
 ## میانبرهای پیش‌فرض
@@ -136,4 +136,5 @@ cargo run
 کد برنامه با مجوز [MIT](LICENSE) است. فهرست کلمه‌های `data/words_*.txt` از داده wordfreq ساخته شده و مجوز آن
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) است.
 فونت [وزیرمتن](https://github.com/rastikerdar/vazirmatn) با مجوز [OFL 1.1](assets/fonts/OFL.txt) و
-[GPUI](https://gpui.rs) با مجوز [Apache 2.0](vendor/gpui_platform_windows/LICENSE-APACHE) به کار رفته‌اند.
+[GPUI](https://gpui.rs) با مجوز [Apache 2.0](vendor/gpui_platform_windows/LICENSE-APACHE) به کار رفته‌اند. فهرست و متن مجوز همه بسته‌های Rust
+هنگام ساخت با `tools/licenses.py` در `licenses\Rust-packages.txt` کنار برنامه نوشته می‌شود.

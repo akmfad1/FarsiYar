@@ -1,5 +1,5 @@
 @echo off
-rem Builds dist\FarsiYar.zip for release.
+rem Builds dist\FarsiYar.zip for release. Needs Rust and Python (only for the list of licences).
 title FarsiYar build
 cd /d "%~dp0"
 rem the C runtime goes into the exe: not every PC has vcruntime140.dll
@@ -13,6 +13,7 @@ copy /y README.md %OUT%\ >nul || goto :fail
 copy /y LICENSE %OUT%\ >nul || goto :fail
 copy /y assets\fonts\OFL.txt %OUT%\licenses\Vazirmatn-OFL.txt >nul || goto :fail
 copy /y vendor\gpui_platform_windows\LICENSE-APACHE %OUT%\licenses\GPUI-Apache-2.0.txt >nul || goto :fail
+python tools\licenses.py %OUT%\licenses\Rust-packages.txt || goto :fail
 powershell -NoProfile -Command "Compress-Archive -Force %OUT% dist\FarsiYar.zip" || goto :fail
 echo.
 echo Done: dist\FarsiYar.zip
