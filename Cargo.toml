@@ -1,0 +1,27 @@
+[package]
+name = "farsiyar"
+version = "2.0.0-dev"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+gpui-kit = "1.1.0"
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = true
+
+# Upstream 0.3.0 plus one change in src/direct_write.rs (marked "FarsiYar"): the direction of a line.
+[patch.crates-io]
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
