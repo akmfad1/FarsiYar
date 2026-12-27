@@ -1,6 +1,11 @@
 //! FarsiYar (فارسی‌یار): writing help for Persian from the tray, with global hotkeys.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod dictation;
+mod ocr;
+mod popup;
+mod selbar;
 mod settings;
+mod translator;
 mod tray;
 
 use std::collections::HashMap;
@@ -9,8 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, RwLockReadGuard};
 use std::thread;
 
+use dictation::{Dictation, State};
 use farsiyar::config::{Config, History, Store};
-use farsiyar::hotkeys::{Handlers, HotkeyError, Hotkeys, display};
+use farsiyar::hotkeys::{Handlers, HotkeyError, Hotkeys, Mouse, display};
 use farsiyar::layoutfix::LayoutFixer;
 use farsiyar::{api, win};
 use futures::StreamExt as _;
@@ -18,12 +24,10 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::base::LayoutDirection;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use settings::MainWindow;
 use tray::{Item, Tray};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::ViewManagement::{UIColorType, UISettings};
-use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::core::{BOOL, w};
@@ -38,8 +42,15 @@ pub fn on_ui(task: impl FnOnce(&mut App) + Send + 'static) {
     }
 }
 
-pub struct FarsiYar {
+/// What the hotkeys work with, also on other threads.
+pub struct Services {
     store: Arc<Store>,
+    layout: Arc<LayoutFixer>,
+    pub dictation: Dictation,
+}
+
+pub struct FarsiYar {
+    pub services: Arc<Services>,
     hotkeys: Hotkeys,
     /// Hotkeys of the last registration that failed
     pub hotkey_errors: HashMap<String, HotkeyError>,
@@ -47,10 +58,20 @@ pub struct FarsiYar {
     pub paused: bool,
     /// While a hotkey box is edited: no hotkeys, and the hook sends the keys to the window
     editing_hotkey: Arc<AtomicBool>,
+    /// Esc is a hotkey, only while recording, so other programs keep their Esc
+    cancel_on: bool,
     pub dictated: History,
     pub translated: History,
     tray: Tray,
     window: Option<(AnyWindowHandle, WeakEntity<MainWindow>)>,
+    /// The recording indicator is open
+    pub indicator: bool,
+    /// The selection toolbar
+    pub bar: Option<AnyWindowHandle>,
+    /// The translation popup
+    pub popup: Option<AnyWindowHandle>,
+    /// The pictures of the monitors while a part is chosen for OCR
+    pub overlays: Vec<AnyWindowHandle>,
     colors: UISettings,
 }
 
@@ -59,7 +80,7 @@ impl Global for FarsiYar {}
 // ---------- settings ----------
 
 pub fn cfg(cx: &App) -> RwLockReadGuard<'_, Config> {
-    cx.global::<FarsiYar>().store.get()
+    cx.global::<FarsiYar>().services.store.get()
 }
 
 pub fn set_cfg(cx: &mut App, change: impl FnOnce(&mut Config)) {
@@ -73,7 +94,12 @@ pub fn set_cfg(cx: &mut App, change: impl FnOnce(&mut Config)) {
         after.active_hotkeys() != before.active_hotkeys(),
         after.theme != before.theme,
     );
-    if let Err(e) = cx.global::<FarsiYar>().store.update(|c| *c = after) {
+    if let Err(e) = cx
+        .global::<FarsiYar>()
+        .services
+        .store
+        .update(|c| *c = after)
+    {
         notify(cx, &format!("تنظیمات ذخیره نشد: {e}"));
     }
     if hotkeys {
@@ -141,15 +167,13 @@ fn apply_theme(cx: &mut App) {
 
 /// Mica follows this window attribute, which GPUI sets from the Windows theme only.
 fn mica_mode(window: &Window, cx: &App) {
-    let Ok(RawWindowHandle::Win32(handle)) =
-        HasWindowHandle::window_handle(window).map(|h| h.as_raw())
-    else {
+    let Some(hwnd) = popup::hwnd(window) else {
         return;
     };
     let dark = BOOL::from(cx.theme().is_dark());
     unsafe {
         _ = DwmSetWindowAttribute(
-            HWND(handle.hwnd.get() as _),
+            hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             &raw const dark as _,
             size_of::<BOOL>() as u32,
@@ -159,31 +183,70 @@ fn mica_mode(window: &Window, cx: &App) {
 
 // ---------- hotkeys ----------
 
-fn run_hotkey(name: &str, layout: &Arc<LayoutFixer>) {
-    let blocking = |action: fn(&LayoutFixer)| {
-        let layout = layout.clone();
-        thread::spawn(move || action(&layout));
+/// Does what a hotkey, a tray entry or a button of the toolbar asks for.
+pub fn run_action(name: &str, services: &Arc<Services>) {
+    let blocking = |action: fn(&Services)| {
+        let services = services.clone();
+        thread::spawn(move || action(&services));
     };
     match name {
-        "convert_word" => blocking(|l| l.convert(false)),
-        "convert_line" => blocking(|l| l.convert(true)),
-        "convert_selection" => blocking(|l| l.convert_selection()),
-        "fix_line" => blocking(|l| l.fix_line(|_| None)), // the AI spelling comes in phase 4
+        "dictate" => blocking(|s| s.dictation.toggle()),
+        "cancel" => blocking(|s| s.dictation.cancel()),
+        "translate" => blocking(|_| translator::with_selection(translator::open_text)),
+        "translate_replace" => {
+            blocking(|_| translator::with_selection(translator::translate_replace))
+        }
+        "text_menu" => blocking(|_| translator::with_selection(translator::text_menu)),
+        "speak" => {
+            blocking(|_| translator::with_selection(|cx, _, text| translator::speak(cx, &text)))
+        }
+        "translate_window" => on_ui(translator::open_empty),
+        "ocr" => on_ui(ocr::start),
+        "convert_word" => blocking(|s| s.layout.convert(false)),
+        "convert_line" => blocking(|s| s.layout.convert(true)),
+        "convert_selection" => blocking(|s| s.layout.convert_selection()),
+        "fix_line" => blocking(|s| s.layout.fix_line(|text| fix_spelling(s, text))),
         "dates" => on_ui(open_dates),
         "toggle_hotkeys" => on_ui(toggle_paused),
-        _ => on_ui(|cx| notify(cx, "این قابلیت هنوز در نسخه تازه ساخته نشده است.")),
+        _ => {}
+    }
+}
+
+/// The AI part of the line fix; None if it is off or failed.
+fn fix_spelling(services: &Services, text: &str) -> Option<String> {
+    let cfg = services.store.get().clone();
+    if !cfg.spell_ai || cfg.api_key.is_empty() {
+        return None;
+    }
+    let fixed = services
+        .dictation
+        .busy_while(|| api::fix_spelling(&cfg, text));
+    fixed
+        .map_err(|e| translator::failed("اصلاح املایی انجام نشد", &e))
+        .ok()
+}
+
+/// Esc cancels a recording.
+fn register_cancel(cx: &mut App, on: bool) {
+    let app = cx.global_mut::<FarsiYar>();
+    if app.cancel_on != on {
+        app.cancel_on = on;
+        register_hotkeys(cx);
     }
 }
 
 fn register_hotkeys(cx: &mut App) {
     let app = cx.global_mut::<FarsiYar>();
-    let mut bindings = app.store.get().active_hotkeys();
+    let mut bindings = app.services.store.get().active_hotkeys();
     if app.editing_hotkey.load(Relaxed) {
         app.hotkeys.set_all(vec![]);
         return; // the errors of the last registration stay on screen
     }
     if app.paused {
         bindings.retain(|(name, _)| name == "toggle_hotkeys");
+    }
+    if app.cancel_on {
+        bindings.push(("cancel".into(), "esc".into()));
     }
     app.hotkey_errors = app.hotkeys.set_all(bindings);
 }
@@ -217,28 +280,83 @@ pub fn notify(cx: &App, message: &str) {
 
 pub fn show_tray_menu(cx: &mut App) {
     let app = cx.global::<FarsiYar>();
-    let tray = app.tray;
-    let items: [Item; 7] = [
-        Some(("تبدیل تاریخ", false, open_dates)),
-        None,
-        Some((
+    let cfg = app.services.store.get();
+    let action = |title, name: &'static str| {
+        let services = app.services.clone();
+        Item::new(title, move |_| run_action(name, &services))
+    };
+    let record = if app.services.dictation.state() == State::Recording {
+        "توقف ضبط"
+    } else {
+        "شروع ضبط"
+    };
+    let items = vec![
+        action(record, "dictate"),
+        action("پنجره ترجمه", "translate_window"),
+        action("خواندن متن از صفحه (OCR)", "ocr"),
+        action("تبدیل تاریخ", "dates"),
+        Item::Menu("متن‌های اخیر", recent_texts(&app.dictated)),
+        Item::Line,
+        Item::checked(
+            "اصلاح کلمه‌های لاتین",
+            cfg.fix_latin,
+            |cx| set_cfg(cx, |c| c.fix_latin = !c.fix_latin),
+        ),
+        Item::checked("بوق شروع و پایان ضبط", cfg.beep, |cx| {
+            set_cfg(cx, |c| c.beep = !c.beep)
+        }),
+        Item::checked(
             "تشخیص خودکار چیدمان",
-            app.store.get().autoswitch,
+            cfg.autoswitch,
             |cx| set_cfg(cx, |c| c.autoswitch = !c.autoswitch),
-        )),
-        Some(("توقف همه میانبرها", app.paused, toggle_paused)),
-        None,
-        Some(("تنظیمات…", false, |cx| open_window(cx, None))),
-        Some(("خروج", false, |cx| {
+        ),
+        Item::checked("توقف همه میانبرها", app.paused, toggle_paused),
+        Item::Line,
+        Item::new("تنظیمات…", |cx| open_window(cx, None)),
+        Item::new("خروج", |cx| {
             cx.global::<FarsiYar>().tray.remove();
             cx.quit();
-        })),
+        }),
     ];
+    drop(cfg);
+    show_menu(cx, items, true);
+}
+
+/// The last dictated texts; choosing one copies it.
+fn recent_texts(history: &History) -> Vec<Item> {
+    let texts = history
+        .items
+        .iter()
+        .filter_map(|entry| entry["text"].as_str());
+    let items: Vec<_> = texts
+        .map(|text| {
+            let text = text.to_string();
+            let mut title = text.replace(['\n', '\t'], " ");
+            if let Some((end, _)) = title.char_indices().nth(60) {
+                title.truncate(end);
+                title.push('…');
+            }
+            Item::new(title, move |cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                popup::toast(cx, "کپی شد");
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        vec![Item::Note("هنوز متنی نیست")]
+    } else {
+        items
+    }
+}
+
+/// Shows a menu at the mouse and runs the chosen entry.
+pub fn show_menu(cx: &mut App, items: Vec<Item>, focus: bool) {
+    let tray = cx.global::<FarsiYar>().tray;
     // a task of its own, because the app must be free while the menu is open
-    cx.spawn(async move |cx| match tray.menu(&items) {
+    cx.spawn(async move |cx| match tray.menu(items, focus) {
         Ok(Some(action)) => cx.update(action),
         Ok(None) => {}
-        Err(e) => eprintln!("tray menu: {e}"),
+        Err(e) => eprintln!("menu: {e}"),
     })
     .detach();
 }
@@ -318,16 +436,29 @@ fn start(cx: &mut App) -> Result<()> {
     let layout = LayoutFixer::start(store.clone());
     let editing_hotkey = Arc::new(AtomicBool::new(false));
     let editing = editing_hotkey.clone();
+    let services = Arc::new(Services {
+        dictation: Dictation::new(store.clone()),
+        store,
+        layout: layout.clone(),
+    });
+    let for_hotkeys = services.clone();
     let hotkeys = Hotkeys::start(move |own| Handlers {
-        hotkey: {
-            let layout = layout.clone();
-            Box::new(move |name| run_hotkey(name, &layout))
-        },
+        hotkey: Box::new(move |name| run_action(name, &for_hotkeys)),
         mouse: {
-            let layout = layout.clone();
-            Box::new(move |event, _, _| layout.on_mouse(event))
+            let (layout, selection) = (layout.clone(), selbar::watcher());
+            Box::new(move |event, x, y| {
+                layout.on_mouse(event);
+                selection(event, x, y);
+                if event != Mouse::LeftUp {
+                    tray::close_quiet_menu(Some((x, y)));
+                }
+            })
         },
         key: Box::new(move |vk, down| {
+            if down {
+                selbar::on_key();
+                tray::close_quiet_menu(None);
+            }
             if editing.load(Relaxed) {
                 let mods = win::held_mods().0;
                 on_ui(move |cx| settings::hotkey_key(cx, (mods, vk), down));
@@ -342,15 +473,20 @@ fn start(cx: &mut App) -> Result<()> {
         Ok(())
     }))?;
     cx.set_global(FarsiYar {
-        store,
+        services,
         hotkeys,
         hotkey_errors: HashMap::new(),
         paused: false,
         editing_hotkey,
+        cancel_on: false,
         dictated: History::open(&folder.join("history.json")),
         translated: History::open(&folder.join("translations.json")),
         tray: Tray::new()?,
         window: None,
+        indicator: false,
+        bar: None,
+        popup: None,
+        overlays: vec![],
         colors,
     });
     apply_theme(cx);

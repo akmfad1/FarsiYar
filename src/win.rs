@@ -23,7 +23,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, MB_ICONERROR,
-    MB_RIGHT, MB_RTLREADING, MessageBoxW, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+    MB_RIGHT, MB_RTLREADING, MessageBoxW, PostMessageW, SetForegroundWindow,
+    WM_INPUTLANGCHANGEREQUEST,
 };
 use windows::core::{HSTRING, Interface, PWSTR};
 
@@ -242,6 +243,18 @@ pub fn foreground() -> Foreground {
         thread,
         process,
     }
+}
+
+/// Gives the focus to a window; a handle as a number can go to another thread.
+pub fn set_foreground(hwnd: isize) {
+    unsafe { _ = SetForegroundWindow(HWND(hwnd as _)) };
+}
+
+/// Paste the text over the selection in the window it came from.
+pub fn paste_into(hwnd: isize, text: &str) -> Result<(), arboard::Error> {
+    set_foreground(hwnd);
+    sleep(Duration::from_millis(150));
+    paste_text(text, false)
 }
 
 /// File name of a process in lower case, "" if it cannot be read.

@@ -2,6 +2,7 @@
 use farsiyar::config::{Config, History};
 use farsiyar::dates::{self, Calendar, persian_digits};
 use farsiyar::hotkeys::{Combo, HotkeyError, combo_name, display, parse};
+use farsiyar::translate::{TARGET_LANGS, is_rtl};
 use farsiyar::{api, win};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
@@ -20,6 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::dictation::State;
 use crate::{FarsiYar, cfg, notify, set_cfg, set_editing_hotkey};
 
 const STT_MODELS: &[&str] = &[
@@ -30,19 +32,6 @@ const STT_MODELS: &[&str] = &[
 ];
 const CHAT_MODELS: &[&str] = &["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5"];
 const TTS_MODELS: &[&str] = &["openai/gpt-4o-mini-tts", "openai/tts-1"];
-const TARGET_LANGS: [(&str, &str); 11] = [
-    ("fa", "فارسی"),
-    ("en", "انگلیسی"),
-    ("ar", "عربی"),
-    ("de", "آلمانی"),
-    ("fr", "فرانسوی"),
-    ("es", "اسپانیایی"),
-    ("it", "ایتالیایی"),
-    ("ru", "روسی"),
-    ("tr", "ترکی"),
-    ("zh-CN", "چینی"),
-    ("ja", "ژاپنی"),
-];
 const ACTIONS: [(&str, &str); 12] = [
     ("dictate", "شروع و توقف تایپ صوتی"),
     ("translate", "ترجمه متن انتخاب‌شده"),
@@ -200,12 +189,14 @@ fn numbers(range: std::ops::RangeInclusive<i64>, title: impl Fn(i64) -> String) 
 
 /// Text of several lines. GPUI wraps right-to-left text from its end, so every word is an element of
 /// its own; neighbouring Latin words stay together to keep their order.
-fn paragraph(text: &str, cx: &App) -> Div {
+pub fn paragraph(text: &str, cx: &App) -> Div {
+    let latin_letter = |c: char| c.is_alphabetic() && c < '\u{590}';
     let latin = |word: &str| {
-        let letter = word.chars().find(|c| c.is_alphabetic());
-        letter.is_some_and(|c| c < '\u{590}')
+        word.chars()
+            .find(|c| c.is_alphabetic())
+            .is_some_and(latin_letter)
     };
-    let left_to_right = latin(text);
+    let left_to_right = text.contains(latin_letter) && !is_rtl(text);
     let mut words: Vec<String> = vec![];
     for word in text.split([' ', '\n']) {
         match words.last_mut() {
@@ -224,7 +215,7 @@ fn paragraph(text: &str, cx: &App) -> Div {
         .children(words.into_iter().map(|word| div().child(word)))
 }
 
-fn icon_button(id: impl Into<ElementId>, icon: IconName, tip: &'static str) -> Button {
+pub fn icon_button(id: impl Into<ElementId>, icon: IconName, tip: &'static str) -> Button {
     Button::new(id).ghost().small().icon(icon).tooltip(tip)
 }
 
@@ -358,6 +349,15 @@ fn history(mut card: Card, history: &History, empty: &'static str) -> Card {
     card
 }
 
+fn state_icon(state: State) -> &'static [u8] {
+    match state {
+        State::Idle => include_bytes!("../assets/app.ico"),
+        State::Recording => include_bytes!("../assets/recording.ico"),
+        State::Busy => include_bytes!("../assets/busy.ico"),
+        State::Error => include_bytes!("../assets/error.ico"),
+    }
+}
+
 /// The state of the program in one line, for the home page and the status bar.
 fn status(cx: &App) -> String {
     let dictate = display(&cfg(cx).hotkeys["dictate"]);
@@ -371,7 +371,8 @@ fn status(cx: &App) -> String {
     } else {
         ""
     };
-    format!("آماده  ·  تایپ صوتی: {dictate}{paused}")
+    let state = cx.global::<FarsiYar>().services.dictation.state().text();
+    format!("{state}  ·  تایپ صوتی: {dictate}{paused}")
 }
 
 // ---------- hotkey boxes ----------
@@ -510,10 +511,8 @@ impl MainWindow {
 
     fn home(&self, cx: &App) -> Vec<Card> {
         let app = card("").element("فارسی‌یار", |_, cx| {
-            let icon = Image::from_bytes(
-                ImageFormat::Png,
-                include_bytes!("../assets/app.png").to_vec(),
-            );
+            let state = cx.global::<FarsiYar>().services.dictation.state();
+            let icon = Image::from_bytes(ImageFormat::Ico, state_icon(state).to_vec());
             h_flex()
                 .flex_row_dir(cx)
                 .gap_3()
@@ -629,6 +628,7 @@ impl MainWindow {
     }
 
     fn translation(&self, cx: &App) -> Vec<Card> {
+        let languages = || options(TARGET_LANGS.map(|(code, title, _)| (code, title)));
         let engines = options([("llm", "هوش مصنوعی (هرمز)"), ("google", "Google رایگان")]);
         vec![
             card("ترجمه")
@@ -637,8 +637,8 @@ impl MainWindow {
                     "اگر هوش مصنوعی در دسترس نباشد، Google جایگزین می‌شود.",
                 )
                 .row(text!("مدل ترجمه", translate_model, CHAT_MODELS))
-                .row(choice!("ترجمه متن فارسی به", target_for_persian, options(TARGET_LANGS)))
-                .row(choice!("ترجمه متن‌های دیگر به", target_for_other, options(TARGET_LANGS)))
+                .row(choice!("ترجمه متن فارسی به", target_for_persian, languages()))
+                .row(choice!("ترجمه متن‌های دیگر به", target_for_other, languages()))
                 .explained(
                     switch!("فرهنگ لغت تک‌کلمه", dictionary),
                     "برای یک یا دو کلمه، چند معنی و یک مثال هم نشان داده می‌شود.",

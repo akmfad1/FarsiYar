@@ -136,7 +136,7 @@ pub fn today() -> i64 {
     Gregorian.date(next(), next(), next()).unwrap_or_default()
 }
 
-pub fn persian_digits(n: i64) -> String {
+pub fn persian_digits(n: impl ToString) -> String {
     n.to_string()
         .chars()
         .map(|c| {

@@ -1,1 +1,4 @@
 1 ICON "app.ico"
+2 ICON "recording.ico"
+3 ICON "busy.ico"
+4 ICON "error.ico"

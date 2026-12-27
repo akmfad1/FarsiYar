@@ -1,6 +1,8 @@
-//! The icon next to the clock: its menu and notifications.
+//! The icon next to the clock, its notifications, and menus.
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 
+use farsiyar::win;
 use gpui_kit::App;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
@@ -8,13 +10,83 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCSTR, PCWSTR, w};
 
+use crate::dictation::State;
+
 const CLICKED: u32 = WM_APP;
 /// Explorer sends it to all windows when it starts again and has lost the icons.
 static TASKBAR_CREATED: LazyLock<u32> =
     LazyLock::new(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
-/// Title, check mark and action; None is a separator.
-pub type Item = Option<(&'static str, bool, fn(&mut App))>;
+/// The owner of an open menu that did not take the focus, else 0. Windows does not close such a menu
+/// at a click elsewhere, so the hook thread does.
+static QUIET_MENU: AtomicIsize = AtomicIsize::new(0);
+
+pub type Action = Box<dyn FnOnce(&mut App)>;
+
+pub enum Item {
+    Line,
+    /// Text that cannot be chosen
+    Note(&'static str),
+    /// Title, check mark, action
+    Entry(String, bool, Action),
+    Menu(&'static str, Vec<Item>),
+}
+
+impl Item {
+    pub fn new(title: impl Into<String>, action: impl FnOnce(&mut App) + 'static) -> Self {
+        Self::checked(title, false, action)
+    }
+
+    pub fn checked(
+        title: impl Into<String>,
+        on: bool,
+        action: impl FnOnce(&mut App) + 'static,
+    ) -> Self {
+        Item::Entry(title.into(), on, Box::new(action))
+    }
+}
+
+/// Fills a menu; the number of an entry is its place in `actions`, from 1.
+unsafe fn build(items: Vec<Item>, actions: &mut Vec<Action>) -> windows::core::Result<HMENU> {
+    unsafe {
+        let menu = CreatePopupMenu()?;
+        for item in items {
+            match item {
+                Item::Line => AppendMenuW(menu, MF_SEPARATOR, 0, None)?,
+                Item::Note(text) => AppendMenuW(menu, MF_GRAYED, 0, &HSTRING::from(text))?,
+                Item::Entry(title, on, action) => {
+                    actions.push(action);
+                    let check = if on { MF_CHECKED } else { MF_UNCHECKED };
+                    let title = title.replace('&', "&&"); // a single one underlines a letter
+                    AppendMenuW(menu, check, actions.len(), &HSTRING::from(title))?
+                }
+                Item::Menu(title, items) => {
+                    let inner = build(items, actions)?;
+                    AppendMenuW(menu, MF_POPUP, inner.0 as usize, &HSTRING::from(title))?
+                }
+            }
+        }
+        Ok(menu)
+    }
+}
+
+/// A click at this place or, without one, a key; for the hook thread.
+pub fn close_quiet_menu(click: Option<(i32, i32)>) {
+    let owner = QUIET_MENU.load(Relaxed);
+    if owner == 0 {
+        return;
+    }
+    unsafe {
+        if let Some((x, y)) = click {
+            let mut class = [0; 16];
+            let n = GetClassNameW(WindowFromPoint(POINT { x, y }), &mut class) as usize;
+            if String::from_utf16_lossy(&class[..n]) == "#32768" {
+                return; // on the menu itself
+            }
+        }
+        _ = PostMessageW(Some(HWND(owner as _)), WM_CANCELMODE, WPARAM(0), LPARAM(0));
+    }
+}
 
 /// Belongs to the thread that made it, which must run a message loop.
 #[derive(Clone, Copy)]
@@ -45,21 +117,21 @@ impl Tray {
                 None,
             )?;
             let tray = Tray(hwnd);
-            tray.send(NIM_ADD, tray.icon());
+            tray.send(NIM_ADD, tray.icon(State::Idle));
             Ok(tray)
         }
     }
 
-    fn icon(self) -> NOTIFYICONDATAW {
+    fn icon(self, state: State) -> NOTIFYICONDATAW {
         let mut data = NOTIFYICONDATAW {
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: CLICKED,
             ..Default::default()
         };
-        copy("فارسی‌یار: آماده", &mut data.szTip);
+        copy(&format!("فارسی‌یار: {}", state.text()), &mut data.szTip);
         unsafe {
             let (w, h) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-            let number = PCWSTR(1 as _); // in assets/app.rc
+            let number = PCWSTR((state as usize + 1) as _); // in assets/app.rc
             if let Ok(icon) = LoadImageW(Some(instance()), number, IMAGE_ICON, w, h, LR_SHARED) {
                 data.hIcon = HICON(icon.0);
             }
@@ -71,6 +143,10 @@ impl Tray {
         data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
         data.hWnd = self.0;
         unsafe { _ = Shell_NotifyIconW(message, &data) };
+    }
+
+    pub fn show_state(self, state: State) {
+        self.send(NIM_MODIFY, self.icon(state));
     }
 
     pub fn notify(self, message: &str) {
@@ -88,27 +164,24 @@ impl Tray {
         self.send(NIM_DELETE, Default::default());
     }
 
-    /// Shows the menu at the mouse and waits for a choice. Messages are handled meanwhile, so the
-    /// app must not be borrowed.
-    pub fn menu(self, items: &[Item]) -> windows::core::Result<Option<fn(&mut App)>> {
+    /// Shows a menu at the mouse and waits for a choice. Messages are handled meanwhile, so the app
+    /// must not be borrowed. Without `focus` the program below keeps it, and its selection.
+    pub fn menu(self, items: Vec<Item>, focus: bool) -> windows::core::Result<Option<Action>> {
+        let mut actions = vec![];
         unsafe {
-            let menu = CreatePopupMenu()?;
-            for (id, item) in (1..).zip(items) {
-                match item {
-                    None => AppendMenuW(menu, MF_SEPARATOR, 0, None)?,
-                    Some((title, on, _)) => {
-                        let check = if *on { MF_CHECKED } else { MF_UNCHECKED };
-                        AppendMenuW(menu, check, id, &HSTRING::from(*title))?
-                    }
-                }
-            }
+            let menu = build(items, &mut actions)?;
             let mut at = POINT::default();
             GetCursorPos(&mut at)?;
-            _ = SetForegroundWindow(self.0); // otherwise a click elsewhere does not close it
-            let flags = TPM_LAYOUTRTL | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY;
+            if focus {
+                _ = SetForegroundWindow(self.0); // otherwise a click elsewhere does not close it
+            } else if win::foreground().process != std::process::id() {
+                QUIET_MENU.store(self.0.0 as isize, Relaxed);
+            }
+            let flags = TPM_LAYOUTRTL | TPM_RETURNCMD | TPM_NONOTIFY;
             let id = TrackPopupMenuEx(menu, flags.0, at.x, at.y, self.0, None).0 as usize;
+            QUIET_MENU.store(0, Relaxed);
             DestroyMenu(menu)?;
-            Ok(id.checked_sub(1).and_then(|i| items[i]).map(|item| item.2))
+            Ok((id > 0).then(|| actions.swap_remove(id - 1)))
         }
     }
 }
@@ -145,7 +218,11 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
     match (msg, l.0 as u32) {
         (CLICKED, WM_LBUTTONUP) => crate::on_ui(|cx| crate::open_window(cx, None)),
         (CLICKED, WM_RBUTTONUP) => crate::on_ui(crate::show_tray_menu),
-        _ if msg == *TASKBAR_CREATED => Tray(hwnd).send(NIM_ADD, Tray(hwnd).icon()),
+        _ if msg == *TASKBAR_CREATED => crate::on_ui(move |cx| {
+            let app = cx.global::<crate::FarsiYar>();
+            let state = app.services.dictation.state();
+            app.tray.send(NIM_ADD, app.tray.icon(state));
+        }),
         _ => return unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }
     LRESULT(0)
