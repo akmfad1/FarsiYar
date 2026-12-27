@@ -22,6 +22,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::dictation::State;
+use crate::popup::toast;
 use crate::{FarsiYar, cfg, notify, set_cfg, set_editing_hotkey};
 
 const STT_MODELS: &[&str] = &[
@@ -223,6 +224,7 @@ fn copy_button(id: impl Into<ElementId>, text: impl Into<String>) -> Button {
     let text = text.into();
     icon_button(id, IconName::Copy, "کپی").on_click(move |_, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        toast(cx, "کپی شد");
     })
 }
 

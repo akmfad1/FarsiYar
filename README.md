@@ -2,13 +2,13 @@
 
 [![آخرین نسخه](https://img.shields.io/github/v/release/akmfad1/FarsiYar?label=version)](https://github.com/akmfad1/FarsiYar/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
-![Python](https://img.shields.io/badge/Python-3.12-3776AB)
+![Rust](https://img.shields.io/badge/Rust-1.101-B7410E)
 
 دستیار فارسی‌نویسی در ویندوز: تایپ صوتی، ترجمه، خواندن متن از صفحه، ویرایش متن و درست کردن چیدمان کیبورد، از آیکونی
 کنار ساعت و با پنجره تنظیمات فارسی و راست‌چین.
 
 *FarsiYar is a Windows tray app for Persian users: voice typing, selected-text and screen (OCR) translation,
-AI text editing and keyboard-layout fixing. Built with Python and PySide6; the interface is in Persian.*
+AI text editing and keyboard-layout fixing. Built with Rust and GPUI; the interface is in Persian.*
 
 ![صفحه خانه برنامه](docs/settings.png)
 
@@ -67,26 +67,30 @@ AI text editing and keyboard-layout fixing. Built with Python and PySide6; the i
 
 1. `FarsiYar.zip` را از [آخرین نسخه](https://github.com/akmfad1/FarsiYar/releases/latest) بگیرید.
 2. در پوشه‌ای باز کنید که اجازه نوشتن در آن دارید (مثلاً `%LOCALAPPDATA%\Programs\FarsiYar`، نه `Program Files`).
-3. `FarsiYar.exe` را اجرا کنید. به Python نیازی نیست.
+3. `FarsiYar.exe` را اجرا کنید. به نصب چیز دیگری نیاز نیست؛ فونت وزیرمتن هم داخل برنامه است.
 
 فایل exe امضای دیجیتال ندارد. اگر Windows SmartScreen هشدار داد، «More info» و بعد «Run anyway» را بزنید.
 
-**نسخه تازه:** برنامه هنگام اجرا اگر نسخه تازه‌ای منتشر شده باشد خبر می‌دهد. دکمه «بررسی نسخه تازه» در صفحه «عمومی»
-هم همین کار را می‌کند. برای به‌روزرسانی، برنامه را ببندید و zip تازه را روی همان پوشه باز کنید؛ تنظیمات می‌ماند.
+**نسخه تازه:** برنامه هنگام اجرا اگر نسخه تازه‌ای منتشر شده باشد خبر می‌دهد. دکمه «بررسی» کنار «نسخه تازه» در صفحه «عمومی»
+هم همین کار را می‌کند. برای به‌روزرسانی، برنامه را از منوی آیکون کنار ساعت ببندید («خروج») و فایل‌های zip تازه را
+روی همان پوشه بریزید؛ تنظیمات، تاریخچه و اجرا با روشن شدن ویندوز می‌مانند.
+
+**از نسخه ۱ به ۲:** نسخه ۲ از نو با Rust نوشته شده است و همان فایل‌های تنظیمات را می‌خواند. پس از به‌روزرسانی، پوشه
+`_internal` و فایل‌های `app.log` و `last_response.json` نسخه قبلی دیگر لازم نیستند و می‌شود پاکشان کرد.
 
 ## اجرا از کد
 
-ویندوز 10 یا 11 و Python 3.12:
+ویندوز 10 یا 11، [Rust](https://rustup.rs) و ابزار ساخت C++ مایکروسافت (Visual Studio Build Tools):
 
 ```powershell
-pip install -r requirements.txt
-pythonw main.py
+cargo run
 ```
 
-برای دیدن پیام‌ها و خطاها، برنامه را با `run.bat` اجرا کنید.
+نسخه آزمایشی (debug) تنظیماتش را در `target\debug` نگه می‌دارد و کنار نسخه نصب‌شده اجرا می‌شود. پیام‌ها و خطاها در
+همان کنسول دیده می‌شوند. آزمون‌ها با `cargo test` اجرا می‌شوند.
 
-ساختن نسخه آماده: `build.bat` را اجرا کنید. خروجی `dist\FarsiYar.zip` است. شماره نسخه `APP_VERSION` در
-`app/config.py` است و هر انتشار برچسب `v<شماره>` می‌گیرد.
+ساختن نسخه آماده: `build.bat` را اجرا کنید. خروجی `dist\FarsiYar.zip` است. شماره نسخه در `Cargo.toml` است و هر
+انتشار برچسب `v<شماره>` می‌گیرد.
 
 ## میانبرهای پیش‌فرض
 
@@ -103,21 +107,26 @@ pythonw main.py
 | تبدیل آخرین کلمه | `Pause` |
 | تبدیل آخرین خط | `Shift+Pause` |
 | تبدیل متن انتخاب‌شده | `Scroll Lock` |
+| اصلاح آخرین خط | `Alt+Pause` |
 
 ## فایل‌ها
 
 | فایل | کار |
 |---|---|
-| `main.py` | شروع برنامه، آیکون کنار ساعت، اتصال میانبرها به کارها |
-| `app/config.py` | تنظیمات (`config.json`) و ۱۰ متن آخر (`history.json`) |
-| `app/api.py` | API هرمز (گفتار به متن، chat، تصویر)، Google Translate و بررسی نسخه تازه |
-| `app/audio.py` | ضبط از میکروفون و بوق |
-| `app/winapi.py` | ctypes: تایپ با SendInput، کلیپ‌بورد، چیدمان‌های کیبورد، اجرای خودکار |
-| `app/hotkeys.py` | میانبرهای سراسری (`RegisterHotKey`) و hook سطح پایین کیبورد و موس |
-| `app/dictation.py` | تایپ صوتی و تاریخچه |
-| `app/translator.py` | ترجمه، فرهنگ لغت، OCR، منوی ویرایش، خواندن با صدا و ۱۰ ترجمه آخر (`translations.json`) |
-| `app/layoutfix.py` | تبدیل چیدمان، تشخیص خودکار و متن‌های آماده |
-| `app/ui/` | پنجره تنظیمات، پنجره ترجمه، انتخاب ناحیه OCR، نوار انتخاب متن (`selbar.py`) و ویجت‌ها |
+| `src/main.rs` | شروع برنامه، تم، اتصال میانبرها به کارها و منوی کنار ساعت |
+| `src/config.rs` | تنظیمات (`config.json`) و ۱۰ متن آخر (`history.json`، `translations.json`) |
+| `src/api.rs` | API هرمز (گفتار به متن، chat، تصویر، صدا)، Google Translate و بررسی نسخه تازه |
+| `src/translate.rs` | ترجمه، فرهنگ لغت، OCR و بازنویسی با هوش مصنوعی |
+| `src/audio.rs` | ضبط از میکروفون، بوق و پخش صدا |
+| `src/win.rs`، `src/screen.rs` | ویندوز: تایپ، کلیپ‌بورد، چیدمان‌های کیبورد، اجرای خودکار، نمایشگرها و عکس صفحه |
+| `src/hotkeys.rs` | میانبرهای سراسری (`RegisterHotKey`) و hook سطح پایین کیبورد و موس |
+| `src/layoutfix.rs` | تبدیل چیدمان، تشخیص خودکار و متن‌های آماده |
+| `src/dates.rs` | تبدیل تاریخ |
+| `src/settings.rs`، `src/tray.rs` | پنجره اصلی؛ آیکون کنار ساعت، اعلان‌ها و منوها |
+| `src/translator.rs`، `src/ocr.rs`، `src/selbar.rs`، `src/dictation.rs` | پنجره ترجمه، کادر OCR، نوار انتخاب متن، تایپ صوتی و نشانگر ضبط |
+| `src/popup.rs` | پنجره‌های کوچک بی‌قاب |
+| `assets/` | آیکون‌ها و فونت وزیرمتن |
+| `vendor/gpui_platform_windows/` | بخش ویندوزی GPUI با یک تغییر کوچک برای جهت متن فارسی (با نشان `FarsiYar`) |
 | `data/words_*.txt` | کلمه‌های پرکاربرد انگلیسی و فارسی برای تشخیص خودکار، ساخته‌شده با `tools/make_wordlists.py` از داده [wordfreq](https://github.com/rspeer/wordfreq) (CC BY-SA 4.0) |
 
 جزئیات فنی و تصمیم‌ها: [SUMMARY.md](SUMMARY.md)
@@ -126,3 +135,5 @@ pythonw main.py
 
 کد برنامه با مجوز [MIT](LICENSE) است. فهرست کلمه‌های `data/words_*.txt` از داده wordfreq ساخته شده و مجوز آن
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) است.
+فونت [وزیرمتن](https://github.com/rastikerdar/vazirmatn) با مجوز [OFL 1.1](assets/fonts/OFL.txt) و
+[GPUI](https://gpui.rs) با مجوز [Apache 2.0](vendor/gpui_platform_windows/LICENSE-APACHE) به کار رفته‌اند.

@@ -88,7 +88,8 @@ pub fn chat(
     let reply: Value = post(cfg, "chat/completions", seconds, &body)?
         .json()
         .map_err(explain)?;
-    let text = reply["choices"][0]["message"]["content"].as_str();
+    let message = reply["choices"][0].get("message");
+    let text = message.ok_or("پاسخ سرویس کامل نبود")?["content"].as_str();
     Ok(text.unwrap_or_default().trim().into())
 }
 
@@ -257,6 +258,18 @@ pub(crate) mod tests {
     /// A chat answer with this text.
     pub fn said(text: &str) -> String {
         json!({"choices": [{"message": {"content": text}}]}).to_string()
+    }
+
+    #[test]
+    fn an_answer_without_a_message_is_an_error() {
+        let (cfg, served) = server(&[
+            ("200 OK", &said(" ok ")),
+            ("200 OK", r#"{"error": "busy"}"#),
+        ]);
+        let ask = || chat(&cfg, "m", "s", "u", 9, 5);
+        assert_eq!(ask().unwrap(), "ok");
+        assert!(ask().is_err());
+        served.join().unwrap();
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod settings;
 mod translator;
 mod tray;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -420,6 +421,13 @@ fn main() {
 
 fn start(cx: &mut App) -> Result<()> {
     gpui_kit::init(cx);
+    let font = |bytes: &'static [u8]| Cow::Borrowed(bytes);
+    cx.text_system().add_fonts(vec![
+        font(include_bytes!("../assets/fonts/Vazirmatn-Regular.ttf")),
+        font(include_bytes!("../assets/fonts/Vazirmatn-Medium.ttf")),
+        font(include_bytes!("../assets/fonts/Vazirmatn-SemiBold.ttf")),
+        font(include_bytes!("../assets/fonts/Vazirmatn-Bold.ttf")),
+    ])?;
     LayoutDirection::Rtl.set_global(cx);
     let (sender, mut tasks) = unbounded::<Task>();
     _ = UI.set(sender);
