@@ -6,18 +6,30 @@ license = "MIT"
 
 [dependencies]
 arboard = { version = "3", default-features = false }
+futures = "0.3"
 gpui-kit = "1.1.0"
 indexmap = { version = "2", features = ["serde"] }
 raw-window-handle = "0.6"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 windows = { version = "0.62", features = [
+    "UI_ViewManagement",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
     "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[build-dependencies]
+embed-resource = "3"
 
 [profile.dev]
 debug = "line-tables-only"

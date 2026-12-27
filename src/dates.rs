@@ -129,6 +129,13 @@ impl Calendar {
     }
 }
 
+pub fn today() -> i64 {
+    let now = crate::win::local_time();
+    let mut parts = now[..10].split('-').map(|n| n.parse().unwrap_or(1));
+    let mut next = || parts.next().unwrap_or(1);
+    Gregorian.date(next(), next(), next()).unwrap_or_default()
+}
+
 pub fn persian_digits(n: i64) -> String {
     n.to_string()
         .chars()

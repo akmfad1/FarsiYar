@@ -1,22 +1,31 @@
-//! Windows helpers: typing, clipboard, keyboard layouts. A layout is its handle as a number.
+//! Windows helpers: typing, clipboard, keyboard layouts, start with Windows. A layout is its handle as a number.
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use arboard::Clipboard;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM,
+};
+use windows::Win32::Media::Audio::{WAVEINCAPSW, waveInGetDevCapsW, waveInGetNumDevs};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
+};
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    CreateMutexW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
-    WM_INPUTLANGCHANGEREQUEST,
+    GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, MB_ICONERROR,
+    MB_RIGHT, MB_RTLREADING, MessageBoxW, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
 };
-use windows::core::PWSTR;
+use windows::core::{HSTRING, Interface, PWSTR};
 
 const NO_FLAGS: KEYBD_EVENT_FLAGS = KEYBD_EVENT_FLAGS(0);
 const VK_MASK: VIRTUAL_KEY = VIRTUAL_KEY(0xE8); // unassigned
@@ -27,6 +36,63 @@ pub fn local_time() -> String {
         "{}-{:02}-{:02} {:02}:{:02}",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
     )
+}
+
+/// False if another process holds the mutex; it is kept until the program ends.
+pub fn first_instance(name: &str) -> bool {
+    unsafe {
+        CreateMutexW(None, false, &HSTRING::from(name)).is_ok()
+            && GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+/// A message box, for an error that keeps the program from starting.
+pub fn alert(text: &str) {
+    let flags = MB_ICONERROR | MB_RTLREADING | MB_RIGHT;
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from("فارسی‌یار"),
+            flags,
+        )
+    };
+}
+
+/// Names of the microphones, cut by Windows to 31 letters.
+pub fn microphones() -> Vec<String> {
+    (0..unsafe { waveInGetNumDevs() } as usize)
+        .map(|i| {
+            let mut caps = WAVEINCAPSW::default();
+            unsafe { waveInGetDevCapsW(i, &mut caps, size_of::<WAVEINCAPSW>() as u32) };
+            let name = caps.szPname; // a copy: the struct is packed
+            String::from_utf16_lossy(&name)
+                .trim_end_matches('\0')
+                .to_string()
+        })
+        .collect()
+}
+
+/// The shortcut that starts the program with Windows.
+pub fn startup_link() -> PathBuf {
+    let appdata = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default());
+    appdata.join(r"Microsoft\Windows\Start Menu\Programs\Startup\FarsiYar.lnk")
+}
+
+pub fn set_autostart(link: &Path, on: bool) -> std::io::Result<()> {
+    if !on {
+        return std::fs::remove_file(link);
+    }
+    let exe = std::env::current_exe()?;
+    unsafe {
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        shortcut.SetPath(&HSTRING::from(exe.as_path()))?;
+        shortcut.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap_or(&exe)))?;
+        let file: IPersistFile = shortcut.cast()?;
+        file.Save(&HSTRING::from(link), true)?;
+    }
+    Ok(())
 }
 
 // ---------- typing ----------
@@ -240,6 +306,20 @@ pub fn layout_lang(layout: isize) -> Option<&'static str> {
     }
 }
 
+pub fn layout_label(layout: isize) -> String {
+    let lang = match layout & 0x3FF {
+        0x09 => "انگلیسی",
+        0x29 => "فارسی",
+        0x01 => "عربی",
+        0x19 => "روسی",
+        0x1F => "ترکی",
+        0x07 => "آلمانی",
+        0x0C => "فرانسوی",
+        _ => "چیدمان",
+    };
+    format!("{lang} ({:08X})", layout as u32)
+}
+
 /// Ask the focused window of the foreground app to use this layout.
 pub fn switch_layout(layout: isize) {
     let fg = foreground();
@@ -351,6 +431,15 @@ pub fn source_layout(text: &str, a: isize, b: isize) -> isize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_startup_shortcut_is_made_and_removed() {
+        let link = std::env::temp_dir().join(format!("farsiyar-{}.lnk", std::process::id()));
+        set_autostart(&link, true).unwrap();
+        assert!(std::fs::metadata(&link).unwrap().len() > 0);
+        set_autostart(&link, false).unwrap();
+        assert!(!link.exists());
+    }
 
     #[test]
     fn chosen_layouts_win_when_installed() {
