@@ -10,12 +10,13 @@ use farsiyar::{api, speech, win};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, TitleBar,
+    ActiveTheme as _, Disableable as _, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     group_box::GroupBoxVariant,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    progress::Progress,
     setting::*,
     sidebar::{Sidebar, SidebarMenu, SidebarMenuItem},
     status_bar::StatusBar,
@@ -26,7 +27,7 @@ use gpui_kit::*;
 
 use crate::dictation::State;
 use crate::popup::toast;
-use crate::{FarsiYar, cfg, has_mica, notify, on_ui, set_cfg, set_editing_hotkey};
+use crate::{FarsiYar, cfg, file_text, has_mica, notify, on_ui, set_cfg, set_editing_hotkey};
 
 const STT_MODELS: &[&str] = &[
     "elevenlabs/scribe-v2",
@@ -69,6 +70,8 @@ pub struct MainWindow {
     settings: Entity<SettingsState>,
     search: Entity<InputState>,
     snippets: Vec<(Entity<InputState>, Entity<TextareaState>)>,
+    /// The text of a sound file, which the user may correct
+    file_text: Entity<TextareaState>,
     /// The day on the date page
     date: Date,
     editing: Option<Editing>,
@@ -669,6 +672,95 @@ impl MainWindow {
         ]
     }
 
+    fn file_page(&self, cx: &App) -> Vec<Card> {
+        let running = |cx: &App| {
+            let file = cx.global::<FarsiYar>().file.as_ref();
+            file.is_some_and(|file| file.progress.is_some())
+        };
+        let choose = move |_: &mut Window, cx: &mut App| {
+            let button = Button::new("choose")
+                .primary()
+                .small()
+                .label("انتخاب فایل…")
+                .disabled(running(cx));
+            h_flex()
+                .flex_row_dir(cx)
+                .child(button.on_click(|_, _, cx| file_text::choose(cx)))
+        };
+        let mut cards = vec![
+            card("تبدیل فایل صوتی به متن")
+                .text(
+                    "فایل را انتخاب کنید یا روی این پنجره بکشید. پیام صوتی تلگرام و واتساپ و صدای ویدیو هم \
+                     خوانده می‌شود. فرمت‌ها: MP3 M4A WAV OGG OPUS FLAC WMA AMR AIFF MP4 WEBM",
+                )
+                .text("مدل و زبان گفتار همان است که در صفحه «تایپ صوتی» انتخاب شده است.")
+                .element("انتخاب فایل", choose),
+        ];
+        let app = cx.global::<FarsiYar>();
+        let Some(file) = &app.file else {
+            return cards;
+        };
+        let status = match (file.progress, &file.error) {
+            (Some(0), _) => "در حال تبدیل…".into(),
+            (Some(percent), _) => {
+                format!("در حال تبدیل… {}٪", persian_digits(percent))
+            }
+            (_, Some(e)) => format!("کامل نشد: {}", e.chars().take(200).collect::<String>()),
+            _ if file.text.is_empty() => "گفتاری در این فایل پیدا نشد.".into(),
+            _ => String::new(),
+        };
+        let (name, area) = (file.name(), self.file_text.clone());
+        let (progress, text) = (file.progress, file.text.clone());
+        cards.push(card("متن فایل").element("متن فایل", move |_, cx| {
+            let button = |title: &'static str| Button::new(title).small().label(title);
+            let copied = text.clone();
+            let buttons = if progress.is_some() {
+                vec![button("توقف").on_click(|_, _, cx| {
+                    if let Some(file) = &mut cx.global_mut::<FarsiYar>().file {
+                        file.stop();
+                    }
+                    cx.refresh_windows();
+                })]
+            } else {
+                vec![
+                    button("کپی").on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        toast(cx, "کپی شد");
+                    }),
+                    button("ذخیره…").on_click(|_, _, cx| file_text::save(cx)),
+                ]
+            };
+            let head = h_flex()
+                .flex_row_dir(cx)
+                .gap_2()
+                .child(div().min_w_0().truncate().child(name.clone()))
+                .child(div().flex_1())
+                .when(progress.is_some() || !text.is_empty(), |this| {
+                    this.children(buttons)
+                });
+            let bar = |p: u32| Progress::new("progress").loading(p == 0).value(p as f32);
+            v_flex()
+                .gap_2()
+                .child(head)
+                .when(!status.is_empty(), |this| {
+                    this.child(paragraph(&status, cx))
+                })
+                .children(progress.map(bar))
+                .when(!text.is_empty(), |this| {
+                    let area = Textarea::new(&area).h(px(240.));
+                    this.child(area.readonly(progress.is_some()))
+                })
+        }));
+        cards
+    }
+
+    pub fn show_file_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let file = cx.global::<FarsiYar>().file.as_ref();
+        let text = file.map_or(String::new(), |file| file.text.clone());
+        self.file_text
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+
     fn translation(&self, cx: &App) -> Vec<Card> {
         let languages = || options(TARGET_LANGS.map(|(code, title, _)| (code, title)));
         let engines = options([("llm", "هوش مصنوعی (هرمز)"), ("google", "Google رایگان")]);
@@ -1145,16 +1237,26 @@ impl MainWindow {
                 view.stop_editing(cx);
             }
         });
+        let file_text = cx.new(|cx| TextareaState::new(window, cx));
+        let editing = cx.subscribe(&file_text, |_, state, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = state.read(cx).value().to_string();
+                if let Some(file) = &mut cx.global_mut::<FarsiYar>().file {
+                    file.text = text;
+                }
+            }
+        });
         let mut view = MainWindow {
             settings,
             search,
+            file_text,
             snippets: vec![],
             date: parts(Calendar::Jalali, dates::today()),
             editing: None,
             refused: None,
             connection: "".into(),
             update: "".into(),
-            _subscriptions: vec![searching, leaving],
+            _subscriptions: vec![searching, leaving, editing],
         };
         let snippets = cfg(cx).snippets.clone();
         for (short, full) in &snippets {
@@ -1163,6 +1265,7 @@ impl MainWindow {
         if snippets.is_empty() {
             view.add_snippet("", "", window, cx);
         }
+        view.show_file_text(window, cx);
         view.show_page(page, cx);
         view
     }
@@ -1186,9 +1289,12 @@ type Page = (
     fn(&MainWindow, &Context<MainWindow>) -> Vec<Card>,
 );
 
-const PAGES: [Page; 8] = [
+const PAGES: [Page; 9] = [
     ("خانه", IconName::House, |v, cx| v.home(cx)),
     ("تایپ صوتی", IconName::Mic, |v, cx| v.dictation(cx)),
+    ("فایل صوتی", IconName::AudioLines, |v, cx| {
+        v.file_page(cx)
+    }),
     ("ترجمه", IconName::Languages, |v, cx| v.translation(cx)),
     ("چیدمان کیبورد", IconName::Keyboard, |v, cx| {
         v.keyboard(cx)
@@ -1256,6 +1362,13 @@ impl Render for MainWindow {
             .text_sm()
             .text_color(cx.theme().foreground)
             .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.stop_editing(cx)))
+            .on_drop(cx.listener(|view, files: &ExternalPaths, _, cx| {
+                if let Some(path) = files.paths().first().cloned() {
+                    view.show_page(Some("فایل صوتی"), cx);
+                    // later, because it changes this view
+                    cx.defer(|cx| file_text::start(cx, path));
+                }
+            }))
             .child(TitleBar::new().child(h_flex().flex_1().flex_row_dir(cx).child("فارسی‌یار")))
             .child(
                 h_flex()

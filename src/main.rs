@@ -1,6 +1,7 @@
 //! FarsiYar (فارسی‌یار): writing help for Persian from the tray, with global hotkeys.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod dictation;
+mod file_text;
 mod ocr;
 mod popup;
 mod selbar;
@@ -64,6 +65,8 @@ pub struct FarsiYar {
     cancel_on: bool,
     pub dictated: History,
     pub translated: History,
+    /// The sound file that was turned into text last
+    pub file: Option<file_text::FileText>,
     tray: Tray,
     window: Option<(AnyWindowHandle, WeakEntity<MainWindow>)>,
     /// The recording indicator is open
@@ -510,6 +513,7 @@ fn start(cx: &mut App) -> Result<()> {
         cancel_on: false,
         dictated: History::open(&folder.join("history.json")),
         translated: History::open(&folder.join("translations.json")),
+        file: None,
         tray: Tray::new()?,
         window: None,
         indicator: false,

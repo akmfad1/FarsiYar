@@ -135,11 +135,8 @@ impl Dictation {
                     Err(e) => self.fail(&e),
                 }
             }
-            _ if cfg.model == speech::MODEL && !speech::ready() => {
-                on_ui(|cx| open_window(cx, Some("تایپ صوتی")));
-            }
-            _ if cfg.model != speech::MODEL && cfg.api_key.is_empty() => {
-                on_ui(|cx| open_window(cx, Some("عمومی")));
+            _ if let Some(page) = missing_page(&cfg) => {
+                on_ui(move |cx| open_window(cx, Some(page)));
             }
             _ => match self.record(&cfg) {
                 Ok(started) => {
@@ -192,16 +189,31 @@ impl Dictation {
     }
 }
 
+/// The page to open first: the model on this computer needs its files, the others a key.
+pub fn missing_page(cfg: &Config) -> Option<&'static str> {
+    if cfg.model == speech::MODEL {
+        (!speech::ready()).then_some("تایپ صوتی")
+    } else {
+        cfg.api_key.is_empty().then_some("عمومی")
+    }
+}
+
+/// Speech to text with the model of the settings.
+pub fn to_text(cfg: &Config, samples: &[i16]) -> Result<String, String> {
+    if cfg.model == speech::MODEL {
+        speech::transcribe(samples)
+    } else {
+        let text = api::transcribe(cfg, &to_wav(samples))?;
+        Ok(api::to_persian_script(cfg, text))
+    }
+}
+
 /// Writes the recorded speech where the cursor is.
 fn write(cfg: &Config, samples: &[i16]) -> Result<(), String> {
     if samples.len() < SAMPLE_RATE as usize / 2 {
         return Ok(()); // the hotkey was only touched
     }
-    let text = if cfg.model == speech::MODEL {
-        speech::transcribe(samples)?
-    } else {
-        api::to_persian_script(cfg, api::transcribe(cfg, &to_wav(samples))?)
-    };
+    let text = to_text(cfg, samples)?;
     if text.is_empty() {
         return Ok(());
     }
