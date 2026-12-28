@@ -192,7 +192,7 @@ fn version(text: &str) -> Vec<u32> {
     release.split('.').filter_map(|n| n.parse().ok()).collect()
 }
 
-/// The version and the address of the zip.
+/// The version and the address of its file.
 pub type Release = (String, String);
 
 /// A GitHub release newer than this one, else None.
@@ -201,19 +201,23 @@ pub fn new_release() -> reqwest::Result<Option<Release>> {
     if reply.status() == StatusCode::NOT_FOUND {
         return Ok(None); // nothing released yet
     }
-    Ok(newer(&reply.error_for_status()?.json()?))
+    // the installer leaves its uninstall.exe next to the program
+    let installed =
+        std::env::current_exe().is_ok_and(|exe| exe.with_file_name("uninstall.exe").exists());
+    let file = if installed { "-setup.exe" } else { ".zip" };
+    Ok(newer(&reply.error_for_status()?.json()?, file))
 }
 
-/// The page of the release stands in for a zip that is not there.
-fn newer(release: &Value) -> Option<Release> {
+/// The page of the release stands in for a file that is not there.
+fn newer(release: &Value, file: &str) -> Option<Release> {
     let tag = release["tag_name"].as_str()?;
-    let zip = release["assets"].as_array().and_then(|files| {
+    let asset = release["assets"].as_array().and_then(|files| {
         let mut links = files
             .iter()
             .filter_map(|f| f["browser_download_url"].as_str());
-        links.find(|link| link.ends_with(".zip"))
+        links.find(|link| link.ends_with(file))
     });
-    let link = zip.or(release["html_url"].as_str())?;
+    let link = asset.or(release["html_url"].as_str())?;
     (version(tag) > version(env!("CARGO_PKG_VERSION")))
         .then(|| (tag.trim_start_matches('v').into(), link.into()))
 }
@@ -348,14 +352,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_new_release_is_downloaded_straight_from_its_zip() {
-        let zip = json!([{"browser_download_url": "a.sha256"}, {"browser_download_url": "f.zip"}]);
-        let new = json!({"tag_name": "v999.0.0", "html_url": "page", "assets": zip});
-        assert_eq!(newer(&new), Some(("999.0.0".into(), "f.zip".into())));
+    fn a_new_release_is_downloaded_straight_from_its_file() {
+        let files =
+            json!([{"browser_download_url": "f-setup.exe"}, {"browser_download_url": "f.zip"}]);
+        let new = json!({"tag_name": "v999.0.0", "html_url": "page", "assets": files});
+        for (file, link) in [(".zip", "f.zip"), ("-setup.exe", "f-setup.exe")] {
+            assert_eq!(newer(&new, file), Some(("999.0.0".into(), link.into())));
+        }
         let bare = json!({"tag_name": "v999.0.0", "html_url": "page", "assets": []});
-        assert_eq!(newer(&bare), Some(("999.0.0".into(), "page".into())));
         assert_eq!(
-            newer(&json!({"tag_name": "v0.1.0", "html_url": "page"})),
+            newer(&bare, ".zip"),
+            Some(("999.0.0".into(), "page".into()))
+        );
+        assert_eq!(
+            newer(&json!({"tag_name": "v0.1.0", "html_url": "page"}), ".zip"),
             None
         );
     }

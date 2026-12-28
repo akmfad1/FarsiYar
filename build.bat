@@ -1,5 +1,6 @@
 @echo off
-rem Builds dist\FarsiYar.zip for release. Needs Rust and Python (only for the list of licences).
+rem Builds dist\FarsiYar.zip and dist\FarsiYar-setup.exe for release. Needs Rust, Python (only for the list of licences)
+rem and NSIS, on the PATH or where Tauri puts it.
 title FarsiYar build
 cd /d "%~dp0"
 rem the C runtime goes into the exe: not every PC has vcruntime140.dll
@@ -17,8 +18,10 @@ copy /y vendor\gpui_platform_windows\LICENSE-APACHE %OUT%\licenses\GPUI-Apache-2
 copy /y vendor\tinyasr\LICENSE %OUT%\licenses\farsiyar-speech-GPL-3.0.txt >nul || goto :fail
 python tools\licenses.py %OUT%\licenses\Rust-packages.txt || goto :fail
 powershell -NoProfile -Command "Compress-Archive -Force %OUT% dist\FarsiYar.zip" || goto :fail
+set "PATH=%PATH%;%LOCALAPPDATA%\tauri\NSIS"
+makensis /V2 setup\FarsiYar.nsi || goto :fail
 echo.
-echo Done: dist\FarsiYar.zip
+echo Done: dist\FarsiYar.zip and dist\FarsiYar-setup.exe
 if not defined CI pause
 exit /b 0
 :fail
