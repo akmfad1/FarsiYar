@@ -1,9 +1,12 @@
 //! Main window: a sidebar with pages, search and a status bar. Every change is saved at once.
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::thread;
+
 use farsiyar::config::{Config, History};
 use farsiyar::dates::{self, Calendar, persian_digits};
 use farsiyar::hotkeys::{Combo, HotkeyError, combo_name, display, parse};
 use farsiyar::translate::{TARGET_LANGS, is_rtl};
-use farsiyar::{api, win};
+use farsiyar::{api, speech, win};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::{
@@ -23,13 +26,14 @@ use gpui_kit::*;
 
 use crate::dictation::State;
 use crate::popup::toast;
-use crate::{FarsiYar, cfg, notify, set_cfg, set_editing_hotkey};
+use crate::{FarsiYar, cfg, notify, on_ui, set_cfg, set_editing_hotkey};
 
 const STT_MODELS: &[&str] = &[
     "elevenlabs/scribe-v2",
     "openai/gpt-4o-transcribe",
     "openai/gpt-4o-mini-transcribe",
     "openai/whisper-large-v3",
+    speech::MODEL,
 ];
 const CHAT_MODELS: &[&str] = &["google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5"];
 const TTS_MODELS: &[&str] = &["openai/gpt-4o-mini-tts", "openai/tts-1"];
@@ -309,6 +313,36 @@ impl Card {
                 .child(button.on_click(move |_, _, cx| action(cx)))
         })
     }
+}
+
+/// The settings of the model on this computer, or the button that downloads it.
+fn local_speech(card: Card) -> Card {
+    static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+    if speech::ready() {
+        return card.explained(
+            switch!("تایپ هم‌زمان با گفتار", live_typing),
+            "کلمه‌ها هنگام حرف زدن نوشته می‌شوند و در پایان هر جمله اصلاح می‌شوند. اگر میان کار تایپ یا \
+             کلیک کنید، متن قبلی دیگر عوض نمی‌شود.",
+        );
+    }
+    if DOWNLOADING.load(Relaxed) {
+        return card.text("مدل در حال دانلود است…");
+    }
+    card.button("دانلود مدل (۳۶ مگابایت)", |cx| {
+        DOWNLOADING.store(true, Relaxed);
+        cx.refresh_windows();
+        thread::spawn(|| {
+            let message = match speech::download() {
+                Ok(()) => "مدل گفتار دانلود شد و آماده است.".into(),
+                Err(e) => format!("مدل گفتار دانلود نشد: {e}"),
+            };
+            DOWNLOADING.store(false, Relaxed);
+            on_ui(move |cx| {
+                notify(cx, &message);
+                cx.refresh_windows();
+            });
+        });
+    })
 }
 
 /// The last texts; a translation shows its source above it.
@@ -598,6 +632,10 @@ impl MainWindow {
                 .map(|m| (m.clone().into(), m.into())),
         );
         let languages = options([("fa", "فارسی"), ("en", "انگلیسی"), ("", "تشخیص خودکار")]);
+        let speech_to_text = card("تبدیل گفتار به متن").explained(
+            text!("مدل گفتار به متن", model, STT_MODELS),
+            "local/tinyasr-fa مدل فارسی TinyASR است و روی همین رایانه، بدون اینترنت و کلید API کار می‌کند.",
+        );
         vec![
             card("ضبط")
                 .row(choice!("میکروفون", microphone, microphones))
@@ -613,11 +651,14 @@ impl MainWindow {
                     switch!("نشانگر شناور ضبط", indicator),
                     "کادر کوچکی پایین صفحه زمان ضبط و شدت صدا را نشان می‌دهد. Esc ضبط را لغو می‌کند.",
                 ),
-            card("تبدیل گفتار به متن")
-                .row(text!("مدل گفتار به متن", model, STT_MODELS))
-                .row(choice!("زبان گفتار", language, languages))
-                .row(switch!("اصلاح کلمه‌های لاتین", fix_latin))
-                .row(text!("مدل اصلاح", fix_model, CHAT_MODELS)),
+            if cfg(cx).model == speech::MODEL {
+                local_speech(speech_to_text)
+            } else {
+                speech_to_text
+                    .row(choice!("زبان گفتار", language, languages))
+                    .row(switch!("اصلاح کلمه‌های لاتین", fix_latin))
+                    .row(text!("مدل اصلاح", fix_model, CHAT_MODELS))
+            },
             history(
                 card("۱۰ متن آخر"),
                 &cx.global::<FarsiYar>().dictated,

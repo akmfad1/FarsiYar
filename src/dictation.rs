@@ -1,12 +1,14 @@
 //! Voice typing: record on the hotkey, transcribe, paste, keep the last texts.
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use farsiyar::audio::{Level, Recorder, SAMPLE_RATE, beep, to_wav};
 use farsiyar::config::{Config, Store};
 use farsiyar::dates::persian_digits;
 use farsiyar::screen::{Monitor, mouse};
+use farsiyar::speech::{self, Listener, Typed};
 use farsiyar::{api, win};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::*;
@@ -39,10 +41,22 @@ impl State {
 pub struct Dictation {
     store: Arc<Store>,
     /// Locked while a recording starts or stops
-    recorder: Mutex<Option<Recorder>>,
+    recorder: Mutex<Option<(Recorder, Option<Live>)>>,
     /// The state and when it began
     state: Mutex<(State, Instant)>,
     level: Arc<Level>,
+    keys: Arc<Keys>,
+}
+
+/// The thread that writes while the user speaks; returns the whole text.
+type Live = JoinHandle<Result<String, String>>;
+
+/// What live typing must know about the user's keys
+#[derive(Default)]
+struct Keys {
+    /// A key or a click since the last typed text
+    caret_moved: AtomicBool,
+    canceled: AtomicBool,
 }
 
 impl Dictation {
@@ -52,6 +66,7 @@ impl Dictation {
             recorder: Mutex::new(None),
             state: Mutex::new((State::Idle, Instant::now())),
             level: Default::default(),
+            keys: Default::default(),
         }
     }
 
@@ -87,6 +102,11 @@ impl Dictation {
         result
     }
 
+    /// The user pressed a key or a mouse button; called on the hook thread.
+    pub fn caret_moved(&self) {
+        self.keys.caret_moved.store(true, Relaxed);
+    }
+
     fn beep(&self, frequency: u32, ms: u32) {
         if self.store.get().beep {
             beep(frequency, ms);
@@ -100,31 +120,66 @@ impl Dictation {
             State::Busy => {}
             State::Recording => {
                 self.set_state(State::Busy);
-                let samples = recorder.take().map(Recorder::stop).unwrap_or_default();
+                let Some((sound, live)) = recorder.take() else {
+                    return;
+                };
+                let samples = sound.stop();
                 drop(recorder);
                 self.beep(600, 120);
-                match write(&cfg, &samples) {
+                let written = match live {
+                    Some(live) => finish(live).map(remember),
+                    None => write(&cfg, &samples),
+                };
+                match written {
                     Ok(()) => self.set_state(State::Idle),
                     Err(e) => self.fail(&e),
                 }
             }
-            _ if cfg.api_key.is_empty() => on_ui(|cx| open_window(cx, Some("عمومی"))),
-            _ => match Recorder::start(&cfg.microphone, self.level.clone()) {
+            _ if cfg.model == speech::MODEL && !speech::ready() => {
+                on_ui(|cx| open_window(cx, Some("تایپ صوتی")));
+            }
+            _ if cfg.model != speech::MODEL && cfg.api_key.is_empty() => {
+                on_ui(|cx| open_window(cx, Some("عمومی")));
+            }
+            _ => match self.record(&cfg) {
                 Ok(started) => {
                     *recorder = Some(started);
                     self.set_state(State::Recording);
                     self.beep(1000, 120);
                 }
-                Err(e) => self.fail(&format!("میکروفون باز نشد: {e}")),
+                Err(e) => self.fail(&e),
             },
         }
     }
 
+    fn record(&self, cfg: &Config) -> Result<(Recorder, Option<Live>), String> {
+        let live = cfg.model == speech::MODEL && cfg.live_typing;
+        let helper = live.then(|| Listener::start(true)).transpose()?;
+        let (listener, mut input) = helper.unzip();
+        let heard = move |sound: &[i16]| {
+            if let Some(input) = &mut input {
+                speech::send(input, sound);
+            }
+        };
+        let recorder = Recorder::start(&cfg.microphone, self.level.clone(), heard)
+            .map_err(|e| format!("میکروفون باز نشد: {e}"))?;
+        self.keys.caret_moved.store(false, Relaxed);
+        self.keys.canceled.store(false, Relaxed);
+        let keys = self.keys.clone();
+        let write = |listener| thread::spawn(move || write_live(listener, &keys));
+        Ok((recorder, listener.map(write)))
+    }
+
+    /// Text that was written live is deleted again.
     pub fn cancel(&self) {
         let mut recorder = self.recorder.lock().unwrap();
         if self.state() == State::Recording {
-            recorder.take().map(Recorder::stop);
+            self.keys.canceled.store(true, Relaxed);
             self.set_state(State::Idle);
+            if let Some((sound, live)) = recorder.take() {
+                sound.stop();
+                _ = live.map(finish);
+            }
             self.beep(400, 150);
         }
     }
@@ -142,11 +197,61 @@ fn write(cfg: &Config, samples: &[i16]) -> Result<(), String> {
     if samples.len() < SAMPLE_RATE as usize / 2 {
         return Ok(()); // the hotkey was only touched
     }
-    let text = api::to_persian_script(cfg, api::transcribe(cfg, &to_wav(samples))?);
+    let text = if cfg.model == speech::MODEL {
+        speech::transcribe(samples)?
+    } else {
+        api::to_persian_script(cfg, api::transcribe(cfg, &to_wav(samples))?)
+    };
     if text.is_empty() {
         return Ok(());
     }
-    let entry = [("text".into(), text.clone().into())];
+    remember(text.clone());
+    thread::sleep(Duration::from_millis(150));
+    win::paste_text(&(text + " "), false).map_err(|e| e.to_string())
+}
+
+fn finish(live: Live) -> Result<String, String> {
+    live.join()
+        .unwrap_or_else(|_| Err("تایپ هم‌زمان متوقف شد".into()))
+}
+
+/// Writes the text where the cursor is while the user speaks.
+fn write_live(listener: Listener, keys: &Keys) -> Result<String, String> {
+    let mut typed = Typed::default();
+    let mut window = win::foreground().hwnd;
+    let mut show = |text: &str| {
+        let now = win::foreground().hwnd;
+        if keys.caret_moved.swap(false, Relaxed) || now != window {
+            typed.keep();
+            window = now;
+        }
+        let (delete, text) = typed.change(text);
+        if delete > 0 || !text.is_empty() {
+            win::wait_modifiers_released(); // with Ctrl a backspace deletes a word
+            win::send_backspaces(delete);
+            win::send_text(&text);
+        }
+    };
+    let canceled = || keys.canceled.load(Relaxed);
+    let text = listener.read(|text| {
+        if !canceled() {
+            show(text);
+        }
+    })?;
+    if canceled() {
+        show("");
+    } else if !text.is_empty() {
+        show(&format!("{text} "));
+    }
+    Ok(text)
+}
+
+/// Adds the text to the last ones.
+fn remember(text: String) {
+    if text.is_empty() {
+        return;
+    }
+    let entry = [("text".into(), text.into())];
     on_ui(|cx| {
         let added = cx
             .global_mut::<FarsiYar>()
@@ -157,8 +262,6 @@ fn write(cfg: &Config, samples: &[i16]) -> Result<(), String> {
         }
         cx.refresh_windows();
     });
-    thread::sleep(Duration::from_millis(150));
-    win::paste_text(&(text + " "), false).map_err(|e| e.to_string())
 }
 
 /// Shows the new state everywhere.

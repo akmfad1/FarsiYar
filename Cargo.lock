@@ -1563,11 +1563,12 @@ dependencies = [
 
 [[package]]
 name = "farsiyar"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
  "embed-resource",
+ "flate2",
  "futures",
  "gpui-kit",
  "image",
@@ -1577,6 +1578,13 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "farsiyar-speech"
+version = "0.1.0"
+dependencies = [
+ "tinyasr",
 ]
 
 [[package]]
@@ -6784,6 +6792,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

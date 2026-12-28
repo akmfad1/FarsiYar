@@ -6,5 +6,6 @@ pub mod dates;
 pub mod hotkeys;
 pub mod layoutfix;
 pub mod screen;
+pub mod speech;
 pub mod translate;
 pub mod win;

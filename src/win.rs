@@ -153,8 +153,13 @@ pub fn select_to_line_start() {
     chord(VK_SHIFT, VK_HOME, KEYEVENTF_EXTENDEDKEY);
 }
 
+/// Ten at once: equal keys cannot arrive in a wrong order.
 pub fn send_backspaces(n: usize) {
-    (0..n).for_each(|_| tap(VK_BACK, 0, NO_FLAGS));
+    let press = [key(VK_BACK, 0, NO_FLAGS), key(VK_BACK, 0, KEYEVENTF_KEYUP)];
+    for keys in press.repeat(n).chunks(20) {
+        send(keys);
+        sleep(Duration::from_millis(15)); // as in `tap`
+    }
 }
 
 pub fn send_text(text: &str) {

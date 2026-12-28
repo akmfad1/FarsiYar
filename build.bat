@@ -9,10 +9,12 @@ set OUT=target\package\FarsiYar
 if exist target\package rmdir /s /q target\package
 mkdir %OUT%\licenses dist 2>nul
 copy /y target\release\farsiyar.exe %OUT%\FarsiYar.exe >nul || goto :fail
+copy /y target\release\farsiyar-speech.exe %OUT%\ >nul || goto :fail
 copy /y README.md %OUT%\ >nul || goto :fail
 copy /y LICENSE %OUT%\ >nul || goto :fail
 copy /y assets\fonts\OFL.txt %OUT%\licenses\Vazirmatn-OFL.txt >nul || goto :fail
 copy /y vendor\gpui_platform_windows\LICENSE-APACHE %OUT%\licenses\GPUI-Apache-2.0.txt >nul || goto :fail
+copy /y vendor\tinyasr\LICENSE %OUT%\licenses\farsiyar-speech-GPL-3.0.txt >nul || goto :fail
 python tools\licenses.py %OUT%\licenses\Rust-packages.txt || goto :fail
 powershell -NoProfile -Command "Compress-Archive -Force %OUT% dist\FarsiYar.zip" || goto :fail
 echo.

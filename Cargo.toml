@@ -1,12 +1,19 @@
 [package]
 name = "farsiyar"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 license = "MIT"
+default-run = "farsiyar"
+
+[workspace]
+members = ["speech"]
+default-members = [".", "speech"]
+exclude = ["vendor"]
 
 [dependencies]
 arboard = { version = "3", default-features = false }
 base64 = "0.22"
+flate2 = "1"
 futures = "0.3"
 gpui-kit = "1.1.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -44,6 +51,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 opt-level = 1
+
+# speech must be faster than the speaker, also in a debug build
+[profile.dev.package.tinyasr]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

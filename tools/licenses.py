@@ -19,7 +19,7 @@ def texts(package):
 
 
 # `cargo tree` knows what is really linked; `cargo metadata` knows the folders.
-tree = cargo("tree", "-e", "normal", "--target", TARGET, "--prefix", "none", "-f", "{p}")
+tree = cargo("tree", "-p", "farsiyar", "-e", "normal", "--target", TARGET, "--prefix", "none", "-f", "{p}")
 linked = {tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
 metadata = json.loads(cargo("metadata", "--format-version", "1", "--filter-platform", TARGET))
 packages = sorted((p for p in metadata["packages"]

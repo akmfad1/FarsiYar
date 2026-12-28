@@ -71,8 +71,13 @@ pub struct Recorder {
 
 impl Recorder {
     /// Opens the microphone ("" or an unknown name: the default of Windows) and waits until sound
-    /// really comes; a Bluetooth one needs about a second.
-    pub fn start(microphone: &str, level: Arc<Level>) -> Result<Self, String> {
+    /// really comes; a Bluetooth one needs about a second. `heard` gets the sound as it comes and must
+    /// return fast.
+    pub fn start(
+        microphone: &str,
+        level: Arc<Level>,
+        mut heard: impl FnMut(&[i16]) + Send + 'static,
+    ) -> Result<Self, String> {
         let device = microphones().iter().position(|name| name == microphone);
         let device = device.map_or(WAVE_MAPPER, |i| i as u32);
         let stop = Arc::new(AtomicBool::new(false));
@@ -80,7 +85,7 @@ impl Recorder {
         let thread = thread::spawn({
             let stop = stop.clone();
             move || {
-                let samples = record(device, &stop, &level, &ready);
+                let samples = record(device, &stop, &level, &ready, &mut heard);
                 level.set(0.);
                 samples.unwrap_or_else(|e| {
                     _ = ready.send(Err(e));
@@ -115,6 +120,7 @@ fn record(
     stop: &AtomicBool,
     level: &Level,
     ready: &Sender<Result<(), String>>,
+    heard: &mut dyn FnMut(&[i16]),
 ) -> Result<Vec<i16>, String> {
     let format = WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -165,6 +171,7 @@ fn record(
                 let header = &mut headers[next];
                 let sound = &buffers[next][..header.dwBytesRecorded as usize / 2];
                 samples.extend_from_slice(sound);
+                heard(sound);
                 if last {
                     header.dwFlags &= !WHDR_DONE;
                 } else {

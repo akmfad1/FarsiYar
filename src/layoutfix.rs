@@ -256,6 +256,10 @@ impl State {
     }
 }
 
+pub fn is_modifier(vk: u16) -> bool {
+    matches!(vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5)
+}
+
 /// The hook thread only records keys; conversions block and run on other threads.
 pub struct LayoutFixer {
     store: Arc<Store>,
@@ -310,9 +314,8 @@ impl LayoutFixer {
 
     /// Add the key to the typed text; a space may complete something to retype.
     fn record(&self, KeyEvent { vk, down, .. }: KeyEvent, own: &[Combo]) -> Option<Retype> {
-        let modifier = matches!(vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5);
         let mods = held_mods();
-        if !down || modifier || own.contains(&(mods.0, vk)) {
+        if !down || is_modifier(vk) || own.contains(&(mods.0, vk)) {
             return None;
         }
         let fg = foreground();

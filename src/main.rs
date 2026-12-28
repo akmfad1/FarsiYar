@@ -18,8 +18,8 @@ use std::thread;
 use dictation::{Dictation, State};
 use farsiyar::config::{Config, History, Store};
 use farsiyar::hotkeys::{Handlers, HotkeyError, Hotkeys, Mouse, display};
-use farsiyar::layoutfix::LayoutFixer;
-use farsiyar::{api, win};
+use farsiyar::layoutfix::{LayoutFixer, is_modifier};
+use farsiyar::{api, speech, win};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::base::LayoutDirection;
@@ -450,6 +450,7 @@ fn start(cx: &mut App) -> Result<()> {
         layout: layout.clone(),
     });
     let for_hotkeys = services.clone();
+    let (for_mouse, for_keys) = (services.clone(), services.clone());
     let hotkeys = Hotkeys::start(move |own| Handlers {
         hotkey: Box::new(move |name| run_action(name, &for_hotkeys)),
         mouse: {
@@ -458,6 +459,7 @@ fn start(cx: &mut App) -> Result<()> {
                 layout.on_mouse(event);
                 selection(event, x, y);
                 if event != Mouse::LeftUp {
+                    for_mouse.dictation.caret_moved();
                     tray::close_quiet_menu(Some((x, y)));
                 }
             })
@@ -466,6 +468,10 @@ fn start(cx: &mut App) -> Result<()> {
             if key.down {
                 selbar::on_key();
                 tray::close_quiet_menu(None);
+                let combo = (win::held_mods().0, key.vk);
+                if !is_modifier(key.vk) && !own.lock().unwrap().contains(&combo) {
+                    for_keys.dictation.caret_moved();
+                }
             }
             if editing.load(Relaxed) {
                 let mods = win::held_mods().0;
@@ -529,7 +535,7 @@ fn start(cx: &mut App) -> Result<()> {
         Ok(None) => {}
         Err(e) => eprintln!("update check failed: {e}"),
     });
-    if cfg(cx).api_key.is_empty() {
+    if cfg(cx).api_key.is_empty() && cfg(cx).model != speech::MODEL {
         open_window(cx, Some("عمومی"));
     }
     Ok(())

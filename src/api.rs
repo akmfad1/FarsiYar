@@ -11,14 +11,14 @@ use crate::config::Config;
 
 const RELEASE_URL: &str = "https://api.github.com/repos/akmfad1/FarsiYar/releases/latest";
 
-fn client(seconds: u64) -> reqwest::Result<Client> {
+pub(crate) fn client(seconds: u64) -> reqwest::Result<Client> {
     Client::builder()
         .user_agent("FarsiYar") // GitHub refuses requests without one
         .timeout(Duration::from_secs(seconds))
         .build()
 }
 
-fn explain(error: reqwest::Error) -> String {
+pub(crate) fn explain(error: reqwest::Error) -> String {
     if error.is_connect() {
         "به سرور وصل نشد (اینترنت یا دیوار آتش)".into()
     } else {

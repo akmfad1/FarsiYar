@@ -40,6 +40,8 @@ pub struct Config {
     pub api_key: String,
     pub model: String,
     pub language: String,
+    /// Write while speaking; only with the model on this computer
+    pub live_typing: bool,
     pub fix_latin: bool,
     pub fix_model: String,
     pub beep: bool,
@@ -89,6 +91,7 @@ impl Default for Config {
             api_key: String::new(),
             model: "elevenlabs/scribe-v2".into(),
             language: "fa".into(),
+            live_typing: true,
             fix_latin: true,
             fix_model: gemini.into(),
             beep: true,
