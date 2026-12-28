@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "farsiyar"
-version = "2.1.1"
+version = "2.1.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",

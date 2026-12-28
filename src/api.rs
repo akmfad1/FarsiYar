@@ -192,17 +192,30 @@ fn version(text: &str) -> Vec<u32> {
     release.split('.').filter_map(|n| n.parse().ok()).collect()
 }
 
-/// (version, page address) of a GitHub release newer than this one, else None.
-pub fn new_release() -> reqwest::Result<Option<(String, String)>> {
+/// The version and the address of the zip.
+pub type Release = (String, String);
+
+/// A GitHub release newer than this one, else None.
+pub fn new_release() -> reqwest::Result<Option<Release>> {
     let reply = client(10)?.get(RELEASE_URL).send()?;
     if reply.status() == StatusCode::NOT_FOUND {
         return Ok(None); // nothing released yet
     }
-    let data: Value = reply.error_for_status()?.json()?;
-    let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
-    let tag = text("tag_name");
-    let newer = version(&tag) > version(env!("CARGO_PKG_VERSION"));
-    Ok(newer.then(|| (tag.trim_start_matches('v').into(), text("html_url"))))
+    Ok(newer(&reply.error_for_status()?.json()?))
+}
+
+/// The page of the release stands in for a zip that is not there.
+fn newer(release: &Value) -> Option<Release> {
+    let tag = release["tag_name"].as_str()?;
+    let zip = release["assets"].as_array().and_then(|files| {
+        let mut links = files
+            .iter()
+            .filter_map(|f| f["browser_download_url"].as_str());
+        links.find(|link| link.ends_with(".zip"))
+    });
+    let link = zip.or(release["html_url"].as_str())?;
+    (version(tag) > version(env!("CARGO_PKG_VERSION")))
+        .then(|| (tag.trim_start_matches('v').into(), link.into()))
 }
 
 #[cfg(test)]
@@ -332,5 +345,18 @@ pub(crate) mod tests {
     fn versions_are_compared_by_number() {
         assert!(version("v1.10.0") > version("1.9.3"));
         assert_eq!(version("2.0.0-dev"), version("v2.0.0"));
+    }
+
+    #[test]
+    fn a_new_release_is_downloaded_straight_from_its_zip() {
+        let zip = json!([{"browser_download_url": "a.sha256"}, {"browser_download_url": "f.zip"}]);
+        let new = json!({"tag_name": "v999.0.0", "html_url": "page", "assets": zip});
+        assert_eq!(newer(&new), Some(("999.0.0".into(), "f.zip".into())));
+        let bare = json!({"tag_name": "v999.0.0", "html_url": "page", "assets": []});
+        assert_eq!(newer(&bare), Some(("999.0.0".into(), "page".into())));
+        assert_eq!(
+            newer(&json!({"tag_name": "v0.1.0", "html_url": "page"})),
+            None
+        );
     }
 }

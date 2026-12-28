@@ -76,7 +76,6 @@ pub struct MainWindow {
     refused: Option<(&'static str, String)>,
     connection: SharedString,
     update: SharedString,
-    release_url: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1041,8 +1040,8 @@ impl MainWindow {
                 cx,
                 |view, text| view.update = text,
                 |_| match api::new_release() {
-                    Ok(Some((version, url))) => {
-                        (format!("نسخه {version} منتشر شده است."), Some(url))
+                    Ok(Some(release)) => {
+                        (format!("نسخه {} منتشر شده است.", release.0), Some(release))
                     }
                     Ok(None) => ("✓ تازه‌ترین نسخه را دارید.".into(), None),
                     Err(_) => ("✗ بررسی انجام نشد.".into(), None),
@@ -1068,14 +1067,14 @@ impl MainWindow {
             .row(choice!("تم", theme, themes))
             .row(row_text("نسخه برنامه", env!("CARGO_PKG_VERSION")))
             .row(update);
-        if let Some(url) = self.release_url.clone() {
-            program = program.element("دریافت نسخه تازه", move |_, _| {
-                let url = url.clone();
+        if let Some((version, link)) = cx.global::<FarsiYar>().release.clone() {
+            program = program.element("دانلود نسخه تازه", move |_, _| {
+                let link = link.clone();
                 let button = Button::new("download")
                     .primary()
                     .small()
-                    .label("دریافت نسخه تازه");
-                button.on_click(move |_, _, cx| cx.open_url(&url))
+                    .label(format!("دانلود نسخه {version}"));
+                button.on_click(move |_, _, cx| cx.open_url(&link))
             });
         }
         vec![
@@ -1107,7 +1106,7 @@ impl MainWindow {
         &self,
         cx: &mut Context<Self>,
         show: fn(&mut Self, SharedString),
-        check: fn(&Config) -> (String, Option<String>),
+        check: fn(&Config) -> (String, Option<api::Release>),
     ) {
         let config = cfg(cx).clone();
         let result = cx.background_spawn(async move { check(&config) });
@@ -1116,10 +1115,12 @@ impl MainWindow {
                 show(view, "در حال بررسی…".into());
                 cx.notify();
             });
-            let (text, url) = result.await;
+            let (text, release) = result.await;
             _ = view.update(cx, |view, cx| {
                 show(view, text.into());
-                view.release_url = url.or(view.release_url.take());
+                if release.is_some() {
+                    cx.global_mut::<FarsiYar>().release = release;
+                }
                 cx.notify();
             });
         })
@@ -1153,7 +1154,6 @@ impl MainWindow {
             refused: None,
             connection: "".into(),
             update: "".into(),
-            release_url: None,
             _subscriptions: vec![searching, leaving],
         };
         let snippets = cfg(cx).snippets.clone();

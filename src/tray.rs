@@ -217,6 +217,7 @@ fn copy(text: &str, field: &mut [u16]) {
 unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match (msg, l.0 as u32) {
         (CLICKED, WM_LBUTTONUP) => crate::on_ui(|cx| crate::open_window(cx, None)),
+        (CLICKED, NIN_BALLOONUSERCLICK) => crate::on_ui(crate::notice_clicked),
         (CLICKED, WM_RBUTTONUP) => crate::on_ui(crate::show_tray_menu),
         _ if msg == *TASKBAR_CREATED => crate::on_ui(move |cx| {
             let app = cx.global::<crate::FarsiYar>();

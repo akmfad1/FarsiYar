@@ -74,6 +74,8 @@ pub struct FarsiYar {
     pub popup: Option<AnyWindowHandle>,
     /// The pictures of the monitors while a part is chosen for OCR
     pub overlays: Vec<AnyWindowHandle>,
+    /// A release newer than this program
+    pub release: Option<api::Release>,
     colors: UISettings,
 }
 
@@ -283,6 +285,12 @@ fn toggle_paused(cx: &mut App) {
 
 pub fn notify(cx: &App, message: &str) {
     cx.global::<FarsiYar>().tray.notify(message);
+}
+
+/// A click on a notification: a new release is downloaded from the page «عمومی».
+pub fn notice_clicked(cx: &mut App) {
+    let page = cx.global::<FarsiYar>().release.is_some();
+    open_window(cx, page.then_some("عمومی"));
 }
 
 pub fn show_tray_menu(cx: &mut App) {
@@ -508,6 +516,7 @@ fn start(cx: &mut App) -> Result<()> {
         bar: None,
         popup: None,
         overlays: vec![],
+        release: None,
         colors,
     });
     apply_theme(cx);
@@ -534,9 +543,12 @@ fn start(cx: &mut App) -> Result<()> {
     cx.on_window_closed(|cx, _| set_editing_hotkey(cx, false))
         .detach();
     thread::spawn(|| match api::new_release() {
-        Ok(Some((version, _))) => on_ui(move |cx| {
-            let text = format!("نسخه {version} منتشر شده است. از صفحه «عمومی» دریافت کنید.");
-            notify(cx, &text)
+        Ok(Some(release)) => on_ui(move |cx| {
+            let version = &release.0;
+            let text = format!("نسخه {version} منتشر شده است. برای دانلود اینجا کلیک کنید.");
+            notify(cx, &text);
+            cx.global_mut::<FarsiYar>().release = Some(release);
+            cx.refresh_windows();
         }),
         Ok(None) => {}
         Err(e) => eprintln!("update check failed: {e}"),
