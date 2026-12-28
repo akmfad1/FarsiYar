@@ -32,6 +32,7 @@ use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::core::{BOOL, w};
+use windows_version::OsVersion;
 
 type Task = Box<dyn FnOnce(&mut App) + Send>;
 static UI: OnceLock<UnboundedSender<Task>> = OnceLock::new();
@@ -164,6 +165,11 @@ fn apply_theme(cx: &mut App) {
     if let Some((window, _)) = cx.global::<FarsiYar>().window.clone() {
         _ = window.update(cx, |_, window, cx| mica_mode(window, cx));
     }
+}
+
+/// Older Windows has no Mica: the window must paint its own background there.
+pub fn has_mica() -> bool {
+    OsVersion::current() >= OsVersion::new(10, 0, 0, 22621)
 }
 
 /// Mica follows this window attribute, which GPUI sets from the Windows theme only.

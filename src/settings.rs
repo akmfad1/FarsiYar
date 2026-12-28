@@ -26,7 +26,7 @@ use gpui_kit::*;
 
 use crate::dictation::State;
 use crate::popup::toast;
-use crate::{FarsiYar, cfg, notify, on_ui, set_cfg, set_editing_hotkey};
+use crate::{FarsiYar, cfg, has_mica, notify, on_ui, set_cfg, set_editing_hotkey};
 
 const STT_MODELS: &[&str] = &[
     "elevenlabs/scribe-v2",
@@ -1245,6 +1245,14 @@ impl Render for MainWindow {
         let found = !links.is_empty();
         v_flex()
             .size_full()
+            // not in the theme: the see-through recording indicator has the same root
+            .when(!has_mica(), |view| {
+                view.bg(rgb(if cx.theme().is_dark() {
+                    0x202020
+                } else {
+                    0xF3F3F3
+                }))
+            })
             .text_sm()
             .text_color(cx.theme().foreground)
             .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.stop_editing(cx)))
