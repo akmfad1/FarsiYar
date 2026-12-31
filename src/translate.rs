@@ -20,7 +20,9 @@ pub const TARGET_LANGS: [(&str, &str, &str); 11] = [
 ];
 
 const TRANSLATE_PROMPT: &str = "You are a professional translator. Translate the user's text into \
-    LANG. Keep the meaning, tone, formatting and line breaks. Reply with the translation only.";
+    LANG. Keep the meaning, tone, formatting and line breaks. Reply with the translation only, \
+    always written in LANG: never repeat or rephrase the text in its own language, even if it is \
+    full of names and technical terms.";
 const DICT_PROMPT: &str = "You are a bilingual dictionary. The user gives a word or a short phrase. \
     Reply with JSON only: {\"translation\": \"<best LANG equivalent>\", \"meanings\": [{\"pos\": \
     \"<part of speech, written in LANG>\", \"items\": [\"<LANG meaning>\"]}], \"example\": \
@@ -112,11 +114,18 @@ fn parse_json(text: &str) -> Result<Value, String> {
     serde_json::from_str(object.ok_or("no JSON in reply")?).map_err(|e| e.to_string())
 }
 
-/// The AI model first, Google if it fails or is not chosen.
+/// A small model may give the text back in its own language. Only seen when the letters differ.
+fn wrong_script(text: &str, target: &str) -> bool {
+    let arabic = |c| ('\u{600}'..='\u{6FF}').contains(&c);
+    matches!(target, "fa" | "ar") && text.contains(char::is_alphabetic) && !text.contains(arabic)
+}
+
+/// The AI model first, Google if it fails, answers in another language or is not chosen.
 pub fn translate(cfg: &Config, text: &str, target: &str) -> Result<Translation, String> {
     if cfg.translate_engine == "llm" && !cfg.api_key.is_empty() {
         match translate_ai(cfg, text, target) {
-            Ok(done) => return Ok(done),
+            Ok(done) if !wrong_script(&done.text, target) => return Ok(done),
+            Ok(_) => eprintln!("AI answered in another language, using Google"),
             Err(e) => eprintln!("AI translation failed, using Google: {e}"),
         }
     }
@@ -229,6 +238,15 @@ mod tests {
         let requests = served.join().unwrap();
         assert!(requests[0].contains("text into English. Keep"));
         assert!(requests[1].contains("<best English equivalent>"));
+    }
+
+    #[test]
+    fn an_answer_in_another_language_is_noticed() {
+        assert!(wrong_script("解锁音乐 (ncm)", "fa"));
+        assert!(wrong_script("Unlock music", "ar"));
+        assert!(!wrong_script("باز کردن قفل QQ音乐 (ncm)", "fa"));
+        assert!(!wrong_script("123", "fa"));
+        assert!(!wrong_script("解锁音乐", "en"));
     }
 
     #[test]
